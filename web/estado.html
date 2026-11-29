@@ -443,6 +443,7 @@ function tabResumen(p, now, a) {
     ['Micrófono', p.audio && p.audio.default_recording], ['Salida', p.audio && p.audio.default_playback],
     ['RustDesk', p.remote ? `servicio ${p.remote.rustdesk_service} (${p.remote.rustdesk_start}) · puerto ${p.remote.port} ${p.remote.listening ? '<span class="ok">abierto</span>' : '<span class="bad">CERRADO</span>'}` : 'no instalado', true]])}</div>
   ${tabVigilante(p, now)}
+  ${(p.startup_log || []).length ? `<div class="sect"><h4>Último arranque (pantalla de la mesa)</h4><div class="mono" style="font-size:12px;white-space:pre-wrap;color:var(--mut)">${esc(p.startup_log.join('\n'))}</div></div>` : ''}
   <div class="sect botonera"><button class="btn ghost" data-forget="${esc(p.id)}">Olvidar este PC</button><span class="mut" style="font-size:12px">Si sigue encendido vuelve a aparecer en 5 minutos.</span></div>`;
 }
 

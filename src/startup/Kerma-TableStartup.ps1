@@ -19,6 +19,18 @@
 param([string]$Config = (Join-Path $PSScriptRoot 'startup.json'))
 
 $ErrorActionPreference = 'Stop'
+# Registro de lo que decide en cada arranque (lo lee Kerma-Status y lo ensena el panel)
+$LogFile = Join-Path $PSScriptRoot 'startup.log'
+$t0 = Get-Date
+function Write-SLog([string]$m) {
+    try {
+        $sec = [int]((Get-Date) - $t0).TotalSeconds
+        Add-Content -LiteralPath $LogFile -Value ('{0}  +{1}s  {2}' -f (Get-Date -Format 'yyyy-MM-dd HH:mm:ss'), $sec, $m) -Encoding UTF8
+        if ((Get-Item -LiteralPath $LogFile).Length -gt 64KB) { $l = @(Get-Content -LiteralPath $LogFile); $l | Select-Object -Last 200 | Set-Content -LiteralPath $LogFile -Encoding UTF8 }
+    } catch { }
+}
+trap { Write-SLog ('ERROR: ' + $_.Exception.Message + ' (linea ' + $_.InvocationInfo.ScriptLineNumber + ')'); exit 1 }
+Write-SLog ('inicio (usuario ' + $env:USERNAME + ')')
 $cfg = Get-Content -LiteralPath $Config -Raw | ConvertFrom-Json
 $proc      = [string]$cfg.proc
 $timeout   = if ($cfg.timeoutSec) { [int]$cfg.timeoutSec } else { 180 }
@@ -100,9 +112,10 @@ function Complete-Dealer {
 }
 
 # ---- ya abierta: solo el foco. Relanzada a mitad de turno: sin pantalla.
-if (Test-Running $proc) { Set-DealerFocus; exit 0 }
+if (Test-Running $proc) { Write-SLog 'la Dealer App ya estaba abierta: solo se le da el foco, sin pantalla'; Set-DealerFocus; exit 0 }
 $pending = @($waits | Where-Object { -not (Test-Running ([string]$_.proc)) })
-if ($pending.Count -eq 0) { Complete-Dealer; exit 0 }
+if ($pending.Count -eq 0) { Write-SLog 'todas las apps ya estaban abiertas (relanzada a mitad de turno): sin pantalla'; Complete-Dealer; Write-SLog 'Dealer App abierta'; exit 0 }
+Write-SLog ('pantalla de arranque; esperando a: ' + ((@($pending | ForEach-Object { $_.name })) -join ', '))
 
 # ------------------------------------------------------------- pantalla
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
@@ -229,7 +242,7 @@ $paint = {
     $foot = (@([string]$cfg.label, [string]$cfg.host) | Where-Object { $_ }) -join ' - '
     if ($foot) { $g.DrawString($foot, $fSmall, (New-Object System.Drawing.SolidBrush $C.Mut2), [System.Drawing.RectangleF]::new(0, [float]($H - 40 * $k), [float]$W, [float](20 * $k)), $center) }
 }
-foreach ($f in $forms) { $f.add_Paint($paint); $f.add_DoubleClick({ $form.Close() }) }
+foreach ($f in $forms) { $f.add_Paint($paint); $f.add_DoubleClick({ Write-SLog 'quitada con doble clic'; $form.Close() }) }
 
 $timer = New-Object System.Windows.Forms.Timer
 $timer.Interval = 500
@@ -237,12 +250,14 @@ $timer.add_Tick({
     try {
         $el = ((Get-Date) - $start).TotalSeconds
         $script:pulse = -not $script:pulse
-        if ($el -ge $maxSec) { $script:state = 'done'; $form.Close(); return }
+        if ($el -ge $maxSec) { Write-SLog 'limite de tiempo de la pantalla: se cierra'; $script:state = 'done'; $form.Close(); return }
         switch ($script:state) {
             'waiting' {
                 $script:items = Get-Items
                 $allOk = -not ($script:items | Select-Object -First ($script:items.Count - 1) | Where-Object { $_.St -ne 'ok' })
                 if ($allOk -or $el -ge $timeout) {
+                    if ($allOk) { Write-SLog 'apps listas: se abre la Dealer App' }
+                    else { Write-SLog ('tiempo agotado; sin terminar: ' + ((@($script:items | Where-Object { $_.St -ne 'ok' -and $_.Name -ne 'Dealer App' } | ForEach-Object { $_.Name })) -join ', ') + '. Se abre la Dealer App igual') }
                     $script:state = 'launching'; $script:launchedAt = Get-Date
                     Start-Dealer
                     $script:items = Get-Items
@@ -253,20 +268,24 @@ $timer.add_Tick({
                 $dw = Get-Win $proc
                 $since = ((Get-Date) - $script:launchedAt).TotalSeconds
                 if ($dw) { [void][KS.W]::ShowWindow($dw.MainWindowHandle, 3) }
-                if (($dw -and $since -ge 2) -or $since -ge 120) { $script:state = 'ready'; $script:readyAt = Get-Date }
+                if (($dw -and $since -ge 2) -or $since -ge 120) {
+                    Write-SLog $(if ($dw) { 'Dealer App con ventana: TABLE READY' } else { 'la Dealer App no saco ventana en 120 s' })
+                    $script:state = 'ready'; $script:readyAt = Get-Date
+                }
             }
             'ready' {
                 if (((Get-Date) - $script:readyAt).TotalSeconds -ge $readySec) { $script:state = 'done'; $form.Close(); return }
             }
         }
         foreach ($f in $forms) { $f.Invalidate() }
-    } catch { $script:state = 'done'; $form.Close() }
+    } catch { Write-SLog ('ERROR en la pantalla: ' + $_.Exception.Message); $script:state = 'done'; $form.Close() }
 })
 # animacion del perro: solo se repinta su recuadro
 $anim = New-Object System.Windows.Forms.Timer
 $anim.Interval = 42
 $anim.add_Tick({ if ($dog -and ($script:state -eq 'waiting' -or $script:state -eq 'launching')) { foreach ($f in $forms) { if (-not $f.Tag.IsEmpty) { $f.Invalidate($f.Tag) } } } })
 $form.add_Shown({
+    Write-SLog ('pantalla visible en ' + $forms.Count + ' monitor(es)')
     foreach ($f in $others) { try { $f.Show() } catch { } }
     $form.Activate()
     $timer.Start()
@@ -279,7 +298,7 @@ try {
     try { $timer.Stop(); $anim.Stop() } catch { }
     foreach ($f in $forms) { try { $f.Hide() } catch { } }
     # lo primero: la Dealer App (nada de lo que hay detras puede impedirlo)
-    try { Complete-Dealer } catch { }
+    try { Complete-Dealer; Write-SLog $(if (Get-Win $proc) { 'fin: Dealer App delante' } else { 'fin: la Dealer App NO tiene ventana' }) } catch { Write-SLog ('ERROR al abrir la Dealer App: ' + $_.Exception.Message) }
     foreach ($f in $others) { try { $f.Close(); $f.Dispose() } catch { } }
     try { if ($logo) { $logo.Dispose() }; if ($dog) { $dog.Dispose() } } catch { }
 }

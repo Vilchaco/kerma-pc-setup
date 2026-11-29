@@ -237,6 +237,10 @@ $scarlett = $null
 if (Test-Path -LiteralPath $KsScript) {
     try { . $KsScript; $scarlett = Get-KsScarlettInfo } catch { $scarlett = $null }
 }
+# Ultimo arranque de la mesa: lo que decidio la pantalla "PREPARING THE TABLE" (startup.log)
+$startupLog = @()
+$sl = Get-Safe { Get-ChildItem -Path 'C:\KermaStartup\*\startup\startup.log' -ErrorAction Stop | Sort-Object LastWriteTime -Descending | Select-Object -First 1 }
+if ($sl) { $startupLog = @(Get-Safe { Get-Content -LiteralPath $sl.FullName -Tail 12 -ErrorAction Stop } | Where-Object { $_ } | ForEach-Object { [string]$_ }) }
 $focusrite = @(Get-Safe { Get-PnpDevice -PresentOnly -ErrorAction Stop | Where-Object { $_.InstanceId -like 'USB\VID_1235*' } | ForEach-Object { [string]$_.FriendlyName } } | Where-Object { $_ })
 $audio = @{ default_recording = $null; default_playback = $null }
 if (Get-Module -ListAvailable -Name AudioDeviceCmdlets) {
@@ -283,6 +287,7 @@ $status = [ordered]@{
     tasks          = $tasks
     focusrite      = $focusrite
     scarlett       = $scarlett
+    startup_log    = $startupLog
     audio          = $audio
     remote         = $remote
     last_command   = $lastCmd
