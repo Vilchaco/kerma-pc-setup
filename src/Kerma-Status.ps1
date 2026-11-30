@@ -112,6 +112,21 @@ if ($null -eq $clock.offset_s) { [void]$Warnings.Add('No internet time server an
 $clock.service = [string](Get-Safe { (Get-Service -Name w32time).Status })
 
 # ------------------------------------------------------------- system
+# ACPI thermal zones can represent a board area or a derived reading.
+function Get-AcpiTemperatureC {
+    $zones = Get-Safe {
+        Get-CimInstance -Namespace 'root/wmi' -ClassName MSAcpi_ThermalZoneTemperature `
+            -Property CurrentTemperature -OperationTimeoutSec 3 -ErrorAction Stop
+    }
+    $maxCelsius = $null
+    foreach ($zone in $zones) {
+        $celsius = ($zone.CurrentTemperature / 10.0) - 273.15
+        if ($celsius -lt -40 -or $celsius -gt 150) { continue }
+        if ($null -eq $maxCelsius -or $celsius -gt $maxCelsius) { $maxCelsius = $celsius }
+    }
+    if ($null -ne $maxCelsius) { return [Math]::Round($maxCelsius, 1) }
+}
+
 $os   = Get-Safe { Get-CimInstance Win32_OperatingSystem }
 $cs   = Get-Safe { Get-CimInstance Win32_ComputerSystem }
 $bios = Get-Safe { Get-CimInstance Win32_BIOS }
@@ -131,6 +146,7 @@ $hardware = @{
     serial       = if ($bios) { [string]$bios.SerialNumber } else { $null }
     cpu          = if ($cpu) { ([string]$cpu.Name).Trim() } else { $null }
     ram_gb       = if ($cs) { [Math]::Round($cs.TotalPhysicalMemory / 1GB, 1) } else { $null }
+    acpi_max_temperature_c = Get-AcpiTemperatureC
 }
 $diskInfo = if ($disk) { @{ free_gb = [Math]::Round($disk.FreeSpace / 1GB, 1); total_gb = [Math]::Round($disk.Size / 1GB, 1) } } else { $null }
 if ($diskInfo -and $diskInfo.free_gb -lt 10) { [void]$Warnings.Add("Low disk space on C: ($($diskInfo.free_gb) GB free).") }
@@ -305,6 +321,10 @@ if ($Print) {
     Show (T 'Booted' 'Encendido')        $(if ($os) { $os.LastBootUpTime } else { '?' })
     Show (T 'Logged on' 'Sesion de')     $(if ($user) { $user } else { T 'nobody' 'nadie' })
     Show (T 'Hardware' 'Equipo')      "$($hardware.manufacturer) $($hardware.model) - S/N $($hardware.serial)"
+    $temperature = $hardware.acpi_max_temperature_c
+    Show (T 'ACPI temperature' 'Temperatura ACPI') $(if ($null -ne $temperature) {
+        '{0:0.0} {1}C' -f $temperature, [char]0xB0
+    } else { T 'Unavailable' 'No disponible' })
     if ($diskInfo) { Show (T 'Disk C:' 'Disco C:') "$($diskInfo.free_gb) GB free of $($diskInfo.total_gb) GB" $(if ($diskInfo.free_gb -lt 10) { 'Yellow' } else { 'Green' }) }
     if ($null -ne $clock.offset_s) {
         $c = if ([Math]::Abs($clock.offset_s) -le 0.5) { 'Green' } elseif ([Math]::Abs($clock.offset_s) -le 2) { 'Yellow' } else { 'Red' }

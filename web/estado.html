@@ -427,6 +427,12 @@ function renderDrawer(full) {
   if (drawer.tab === 'logs') loadLogs(p.id);
 }
 
+const acpiTemperatureFormat = new Intl.NumberFormat('es-MX', { style: 'unit', unit: 'celsius', maximumFractionDigits: 1 });
+
+function formatAcpiTemperature(value) {
+  return Number.isFinite(value) ? acpiTemperatureFormat.format(value) : 'No disponible';
+}
+
 function tabResumen(p, now, a) {
   const w = p.windows || {}, hw = p.hardware || {}, c = p.clock || {}, f = lastFix(p);
   return `${a.issues.length ? `<div class="sect"><h4>Avisos</h4><div class="issues">${a.issues.map((i) => `<div class="${i[0] === 'off' ? 'mut' : i[0]}"><span>•</span><span>${esc(i[1])}</span></div>`).join('')}</div></div>` : ''}
@@ -437,6 +443,7 @@ function tabResumen(p, now, a) {
   <div class="sect"><h4>Equipo</h4>${kv([['Tipo', [p.type, p.game].filter(Boolean).join(' · ')], ['Usuario', p.user || 'sin sesión abierta'],
     ['Encendido', `${duration(w.boot_time, now)} (desde ${dateTime(w.boot_time)})`], ['Último reporte', `${since(p.received_at, now)} (${dateTime(p.received_at)})`],
     ['Modelo', [hw.manufacturer, hw.model].filter(Boolean).join(' ')], ['Nº de serie', hw.serial], ['CPU', hw.cpu], ['RAM', hw.ram_gb ? hw.ram_gb + ' GB' : null],
+    ['Temperatura máx. ACPI', formatAcpiTemperature(hw.acpi_max_temperature_c)],
     ['Disco C:', p.disk ? `${p.disk.free_gb} GB libres de ${p.disk.total_gb} GB` : null]])}</div>
   <div class="sect"><h4>Windows</h4>${kv([['Edición', w.caption], ['Versión', `${w.display_version || ''} (build ${w.build || '?'})`], ['Setup Kerma', 'v' + (p.script_version || '?')]])}</div>
   <div class="sect"><h4>Audio y acceso remoto</h4>${kv([...((p.focusrite || []).length || p.scarlett ? scarlettRows(p) : [['Focusrite', 'no conectada']]),
