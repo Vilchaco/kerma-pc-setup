@@ -8,6 +8,7 @@
 //   - el vigilante del PC reabrio una app (informativo)
 //   - un PC deja de reportar mas de 15 min
 //   - el reloj se desvia mas de 2 s
+//   - una app de una sola copia (OBS) abierta dos veces
 import { getStore } from '@netlify/blobs';
 import { notify } from '../shared/notify.mjs';
 
@@ -45,6 +46,12 @@ function problems(p, now) {
       if (a.autostart && a.installed && a.running === false) {
         out['app:' + a.name] = { text: `🔴 <b>${esc(name)}</b>: <b>${esc(a.name)}</b> cerrada`, ok: `✅ <b>${esc(name)}</b>: ${esc(a.name)} vuelve a estar abierta`, wait: APP_MIN };
       }
+    }
+  }
+  // OBS abierto dos veces: el audio sale doble. Se avisa ya (sin esperar)
+  for (const a of p.apps || []) {
+    if (a.running === true && a.instances > 1) {
+      out['dup:' + a.name] = { text: `🔴 <b>${esc(name)}</b>: <b>${esc(a.name)}</b> abierto ${a.instances} veces (audio doble): cierra una copia`, ok: `✅ <b>${esc(name)}</b>: ${esc(a.name)} vuelve a estar abierto una sola vez` };
     }
   }
   const off = p.clock && p.clock.offset_s;

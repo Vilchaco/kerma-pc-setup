@@ -261,6 +261,7 @@ function taskResult(r) {
 // estado de una app: ok (abierta) · bad (debería estar abierta) · mut (instalada) · unk (no se puede saber: .bat)
 function appState(a, p) {
   if (!a.installed) return ['bad', 'no instalada'];
+  if (a.running === true && a.instances > 1) return ['bad', `abierta ${a.instances} veces (audio doble): cierra una`];
   if (a.running === true) return ['ok', 'abierta'];
   if (a.running === null || a.running === undefined) return ['unk', 'instalada (no se puede saber si está abierta)'];
   if (a.autostart && p.user) return ['bad', 'cerrada (debería arrancar con Windows)'];
@@ -296,7 +297,7 @@ function analyse(p, now) {
     const [st] = appState(a, p);
     if (st !== 'bad') continue;
     if (!a.installed) issues.push(['bad', `${a.name} no instalada`]);
-    else closed.push(a.name);
+    else if (a.running !== true) closed.push(a.name);
   }
   if (closed.length && booting) issues.push(['info', `Recién encendido: ${closed.join(', ')} todavía abriéndose`]);
   else for (const n of closed) issues.push(['bad', `${n} cerrada`]);
@@ -305,6 +306,7 @@ function analyse(p, now) {
   const f = lastFix(p);
   if (f && !f.ok && (now - new Date(f.at)) < 3600000) issues.push(['warn', `La última sincronización no dejó el reloj en hora`]);
   if (p.watchdog_paused_until && new Date(p.watchdog_paused_until) > now) issues.push(['info', `🔧 En mantenimiento hasta las ${new Date(p.watchdog_paused_until).toLocaleTimeString('es-MX', { hour: '2-digit', minute: '2-digit' })}: el vigilante no reabre apps`]);
+  for (const a of p.apps || []) if (a.running === true && a.instances > 1) issues.push(['bad', `${a.name} abierta ${a.instances} veces (audio doble)`]);
   for (const n of p.watchdog_failed || []) issues.push(['bad', `${n}: el vigilante no consigue abrirla`]);
   const reopened = (p.watchdog || []).filter((e) => now - new Date(e.at) < 15 * 60000);   // 15 min en amarillo (Fran)
   for (const e of reopened) issues.push(['warn', `${e.app} se cerró y el vigilante la reabrió (${new Date(e.at).toLocaleTimeString('es-MX', { hour: '2-digit', minute: '2-digit' })})`]);

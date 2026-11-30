@@ -2,6 +2,14 @@
 
 Todas las versiones de Kerma PC Setup, de la más reciente a la más antigua. El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y la numeración sigue el [versionado semántico](https://semver.org/lang/es/).
 
+## [5.21.0] - 2026-11-30 - OBS nunca dos veces
+
+### Añadido
+- **Aviso de OBS abierto dos veces.** El panel cuenta las copias de OBS de cada PC. Si hay más de una, el audio sale doble: la tarjeta lo marca en rojo («OBS abierta 2 veces (audio doble)») y llega un aviso por Telegram al momento.
+
+### Cambiado
+- **La tarea de arranque de OBS no abre una segunda copia.** Si OBS ya está abierto (a mano o porque la tarea se lanzó otra vez), sale sin hacer nada. Tampoco borra entonces la marca de cierre de OBS. Se aplica al repasar el setup en cada mesa.
+
 ## [5.20.1] - 2026-11-29 - Registro del arranque de la mesa
 
 ### Añadido

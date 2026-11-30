@@ -160,6 +160,8 @@ foreach ($a in @(Get-Safe { Get-NetAdapter -Physical | Sort-Object -Property ifI
 }
 
 # ------------------------------------------------------------- apps (from pc.json)
+# apps que solo deben tener una copia abierta (se cuentan sus procesos)
+$SingleInstanceProcs = @('obs64')
 $apps = @()
 if ($cfg -and $cfg.apps) {
     foreach ($app in $cfg.apps) {
@@ -170,7 +172,14 @@ if ($cfg -and $cfg.apps) {
             if ($installed -and $app.check -match '\.exe$') { $version = Get-Safe { ([string](Get-Item -LiteralPath $app.check).VersionInfo.ProductVersion).Trim() } }
         }
         $running = $null
-        if ($app.process) { $running = [bool](Get-Safe { Get-Process -Name $app.process -ErrorAction SilentlyContinue }) }
+        $instances = $null
+        if ($app.process) {
+            $pl = @(Get-Safe { Get-Process -Name $app.process -ErrorAction SilentlyContinue } | Where-Object { $_ })
+            $running = $pl.Count -gt 0
+            # OBS va en un solo proceso: dos = abierto dos veces (audio doble). Otras apps
+            # (Electron...) usan varios procesos con el mismo nombre: ahi no se cuenta.
+            if ($SingleInstanceProcs -contains [string]$app.process) { $instances = $pl.Count }
+        }
         elseif ($installed -and $app.check -match '\.(bat|cmd|ps1|vbs)$') {
             # lanzador (.bat): no hay un proceso con su nombre. Se busca algo que corra
             # desde su carpeta o que lo nombre en la linea de comandos (Card Scanner)
@@ -181,7 +190,7 @@ if ($cfg -and $cfg.apps) {
             # encontrado = abierta; si no, no se sabe (puede lanzar algo de otra carpeta)
             if ($hit) { $running = $true }
         }
-        $apps += @{ name = [string]$app.name; installed = $installed; version = $version; running = $running; autostart = [bool]$app.autostart; path = [string]$app.check }
+        $apps += @{ name = [string]$app.name; installed = $installed; version = $version; running = $running; instances = $instances; autostart = [bool]$app.autostart; path = [string]$app.check }
     }
 }
 
