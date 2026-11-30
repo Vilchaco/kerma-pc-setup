@@ -51,6 +51,8 @@ Abre **[kermasetup.netlify.app/estado](https://kermasetup.netlify.app/estado)** 
 
 Cada PC registrado envía su estado cada 5 minutos: hora, apps, disco, red, equipo y tareas. Un PC que deja de reportar está apagado o sin red. Al configurar un PC, la sección *Panel de estado* pide el PIN una sola vez y lo cambia por una clave propia del PC. El PIN no se guarda en el PC.
 
+En **Resumen → Equipo**, el panel muestra la temperatura máxima que el firmware reporta por ACPI. La revisión de alertas puede avisar por Telegram si dos reportes separados por la revisión de cinco minutos alcanzan 85 °C. Ajusta el límite con `ALERT_ACPI_TEMP_C` en Netlify. El aviso de recuperación requiere una lectura nueva de al menos 5 °C por debajo del límite. Un reporte sin temperatura o una PC sin conexión no cuenta como recuperación.
+
 Para ver lo mismo en el propio PC, sin enviar nada y sin cambiar nada:
 
 ```bat
