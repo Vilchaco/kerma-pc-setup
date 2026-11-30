@@ -169,6 +169,10 @@
             if ($fingerprint -cne $result.fingerprint) { throw 'MCR returned a different Scarlett fingerprint.' }
             Write-Note ((L 'Approve {0} in Scarlett automatic enrollment. Fingerprint: {1}' 'Aprueba {0} en Alta automatica de Scarlett. Huella: {1}') -f $pc.Key, $fingerprint)
             $approvalShown = $true
+            if (-not $script:Auto -and -not $Unattended) {
+                if (-not (Ask-YesNo (L '  Wait for MCR approval now?' '  ¿Esperar ahora la aprobación de MCR?'))) { break }
+                $deadline = [datetime]::UtcNow.AddSeconds(90)
+            }
         }
         Start-Sleep -Milliseconds ([Math]::Max(0, [Math]::Min(5000, [int]($deadline - [datetime]::UtcNow).TotalMilliseconds)))
     } while ([datetime]::UtcNow -lt $deadline)
