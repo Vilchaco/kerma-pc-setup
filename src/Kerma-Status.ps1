@@ -370,10 +370,6 @@ if ($Print) {
     Show (T 'CPU temperature' 'Temperatura CPU') $(if ($null -ne $cpuTemperature) {
         '{0:0.0} {1}C' -f $cpuTemperature, [char]0xB0
     } else { T 'Unavailable' 'No disponible' })
-    $temperature = $hardware.acpi_max_temperature_c
-    Show (T 'ACPI temperature' 'Temperatura ACPI') $(if ($null -ne $temperature) {
-        '{0:0.0} {1}C' -f $temperature, [char]0xB0
-    } else { T 'Unavailable' 'No disponible' })
     if ($diskInfo) { Show (T 'Disk C:' 'Disco C:') "$($diskInfo.free_gb) GB free of $($diskInfo.total_gb) GB" $(if ($diskInfo.free_gb -lt 10) { 'Yellow' } else { 'Green' }) }
     if ($null -ne $clock.offset_s) {
         $c = if ([Math]::Abs($clock.offset_s) -le 0.5) { 'Green' } elseif ([Math]::Abs($clock.offset_s) -le 2) { 'Yellow' } else { 'Red' }
