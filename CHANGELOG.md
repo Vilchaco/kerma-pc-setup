@@ -2,6 +2,21 @@
 
 Todas las versiones de Kerma PC Setup, de la más reciente a la más antigua. El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y la numeración sigue el [versionado semántico](https://semver.org/lang/es/).
 
+## [5.22.0] - 2026-11-30 - Alta automática de la Scarlett y temperatura de la CPU (PR de David)
+
+### Añadido
+- **Alta automática de la Scarlett en Kerma MCR, sin invitación.** Un administrador guarda en MCR (Scarlett, Alta automática) la mesa, su clave de Setup y su IP. Al pasar el setup, la mesa se registra sola. En un PC nuevo o de reemplazo, el setup muestra una huella para aprobarla en MCR. La invitación sigue sirviendo como alternativa, con `KERMA_MCR_SCARLETT_INVITATION`.
+- **Conexión segura con el MCR sin tocar Windows.** El setup habla con `https://192.168.3.254` y solo acepta el certificado exacto del MCR (huella fijada). No instala ningún certificado en el equipo.
+- **`Diagnosticar-MCR.bat`** comprueba la conexión con el MCR desde la mesa.
+- **Temperatura de la CPU (CPU Package) en el panel.** La tarjeta muestra la última lectura y el cajón, la máxima y el promedio de las últimas 24 h. Aviso por Telegram si dos reportes seguidos llegan a 85 °C (`ALERT_CPU_TEMP_C`).
+- Para leerla, las mesas instalan **PawnIO 2.2.0** y **LibreHardwareMonitor 0.9.6**, descargados de sus páginas oficiales y comprobados con su SHA-256. Si falla, el PC sigue reportando lo demás.
+
+### Cambiado
+- **La pregunta de la Scarlett** («¿Instalar / actualizar el agente Scarlett?», Enter = sí) sale en «ANTES DE EMPEZAR» en modo Automático y en la fase de configuración en modo Manual. Desaparece la pregunta de la invitación en cada pasada.
+- Si la mesa ya está registrada con la misma clave e IP, el setup actualiza el agente y conserva el registro sin contactar al MCR.
+- En modo Manual, si MCR rechaza el alta o falta la aprobación, se puede reintentar o seguir con el alta pendiente.
+- El panel guarda los reportes con escrituras condicionales (`@netlify/blobs` 10.7.13).
+
 ## [5.21.0] - 2026-11-30 - OBS nunca dos veces
 
 ### Añadido
