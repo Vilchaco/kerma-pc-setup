@@ -74,6 +74,61 @@ async function checkAccess(req, store) {
 
 const cleanId = (v) => (typeof v === 'string' ? v.trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '').slice(0, 40) : '');
 
+const CPU_SAMPLE_INTERVAL_MS = 5 * 60 * 1000;
+const CPU_HISTORY_MS = 24 * 60 * 60 * 1000;
+const validCpuTemperature = (value) => Number.isFinite(value) && value >= -40 && value <= 150;
+
+function cpuSamples(report, now) {
+  const samples = Array.isArray(report?.cpu_temperature_samples) ? report.cpu_temperature_samples : [];
+  const value = report?.hardware?.cpu_package_temperature_c;
+  const at = Date.parse(report?.received_at);
+  const candidates = validCpuTemperature(value) ? [...samples, [at, value]] : samples;
+  const buckets = new Map();
+  for (const sample of candidates) {
+    if (!Array.isArray(sample)) continue;
+    const [time, celsius] = sample;
+    if (!Number.isFinite(time) || time <= now - CPU_HISTORY_MS || time > now || !validCpuTemperature(celsius)) continue;
+    const key = Math.floor(time / CPU_SAMPLE_INTERVAL_MS);
+    if (!buckets.has(key) || buckets.get(key)[0] <= time) buckets.set(key, [time, celsius]);
+  }
+  return [...buckets.values()].sort(([a], [b]) => a - b);
+}
+
+function cpuTemperatureSummary(samples) {
+  if (!samples.length) return null;
+  let max = samples[0];
+  let sum = 0;
+  for (const sample of samples) {
+    if (sample[1] >= max[1]) max = sample;
+    sum += sample[1];
+  }
+  const [latestAt, latestC] = samples[samples.length - 1];
+  return {
+    latest_c: latestC, latest_at: new Date(latestAt).toISOString(),
+    max_c: max[1], max_at: new Date(max[0]).toISOString(),
+    average_c: sum / samples.length, sample_count: samples.length,
+  };
+}
+
+async function savePcReport(store, report) {
+  const key = 'pc/' + report.id;
+  for (let attempt = 0; attempt < 4; attempt++) {
+    const previous = await store.getWithMetadata(key, { type: 'json' });
+    const now = Math.max(Date.parse(report.received_at), Date.parse(previous?.data?.received_at) || 0);
+    const latest = now === Date.parse(report.received_at) ? report : previous.data;
+    const latestWithSamples = { ...latest, cpu_temperature_samples: [
+      ...cpuSamples(previous?.data, now),
+      ...cpuSamples(report, now),
+    ] };
+    const history = cpuSamples(latestWithSamples, now);
+    if (history.length) latestWithSamples.cpu_temperature_samples = history;
+    else delete latestWithSamples.cpu_temperature_samples;
+    const condition = previous ? { onlyIfMatch: previous.etag } : { onlyIfNew: true };
+    if ((await store.setJSON(key, latestWithSamples, condition)).modified) return true;
+  }
+  return false;
+}
+
 export default async (req) => {
   const store = getStore({ name: 'kerma-status', consistency: 'strong' });
   const url = new URL(req.url);
@@ -115,7 +170,9 @@ export default async (req) => {
         if (!id) return json({ error: 'missing key / hostname' }, 400);
         s.id = id;
         s.received_at = new Date().toISOString();
-        await store.setJSON('pc/' + id, s);
+        delete s.cpu_temperature_samples;
+        delete s.cpu_temperature_24h;
+        if (!(await savePcReport(store, s))) return json({ error: 'report-write-conflict' }, 503);
         const cmd = await store.get('cmd/' + id, { type: 'json' });
         if (cmd) await store.delete('cmd/' + id);
         return json({ ok: true, id, commands: cmd ? [cmd] : [] });
@@ -127,8 +184,13 @@ export default async (req) => {
         const { blobs: cmds } = await store.list({ prefix: 'cmd/' });
         const pending = {};
         for (const b of cmds) pending[b.key.slice(4)] = await store.get(b.key, { type: 'json' });
-        for (const p of pcs) if (pending[p.id]) p.pending = pending[p.id];
-        return json({ now: new Date().toISOString(), pcs });
+        const now = Date.now();
+        for (const p of pcs) {
+          if (pending[p.id]) p.pending = pending[p.id];
+          p.cpu_temperature_24h = cpuTemperatureSummary(cpuSamples(p, now));
+          delete p.cpu_temperature_samples;
+        }
+        return json({ now: new Date(now).toISOString(), pcs });
       }
       if (req.method === 'DELETE') {
         const bad = await checkAccess(req, store); if (bad) return bad;
