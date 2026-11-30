@@ -130,7 +130,10 @@ function Get-AcpiTemperatureC {
 function Get-CpuPackageTemperatureC {
     $programFiles = if ($env:ProgramW6432) { $env:ProgramW6432 } else { $env:ProgramFiles }
     if (-not $programFiles) { return }
-    $dll = Join-Path $programFiles 'Kerma-Piloto-CPU\LibreHardwareMonitorLib.dll'
+    $dll = Join-Path $programFiles 'Kerma-LibreHardwareMonitor-0.9.6\LibreHardwareMonitorLib.dll'
+    if (-not (Test-Path -LiteralPath $dll -PathType Leaf)) {
+        $dll = Join-Path $programFiles 'Kerma-Piloto-CPU\LibreHardwareMonitorLib.dll'
+    }
     if (-not (Test-Path -LiteralPath $dll -PathType Leaf)) { return }
 
     Get-Safe {

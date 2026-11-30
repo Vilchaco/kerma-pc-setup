@@ -53,6 +53,59 @@ function Send-SetupLog([string]$key) {
 
 function Test-PanelRegistered { return (Test-Path -LiteralPath (Join-Path $env:ProgramData 'Kerma\status.key')) }
 
+function Install-CpuTemperatureProvider {
+    $programFiles = if ($env:ProgramW6432) { $env:ProgramW6432 } else { $env:ProgramFiles }
+    $provider = Join-Path $programFiles 'Kerma-LibreHardwareMonitor-0.9.6'
+    $dll = Join-Path $provider 'LibreHardwareMonitorLib.dll'
+    $installed = Get-ItemPropertyValue -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\PawnIO' `
+        -Name DisplayVersion -ErrorAction SilentlyContinue
+    $driverVersion = $null
+    $currentDriver = [version]::TryParse([string]$installed, [ref]$driverVersion) -and $driverVersion -ge [version]'2.2.0'
+    $driver = Get-CimInstance -ClassName Win32_SystemDriver -Filter "Name = 'PawnIO'" -ErrorAction Stop
+    if ($currentDriver -and $driver -and (Test-Path -LiteralPath $dll -PathType Leaf)) { return }
+
+    $stage = Join-Path $programFiles ('Kerma-CpuTemperature-' + [guid]::NewGuid())
+    New-Item -ItemType Directory -Path $stage -ErrorAction Stop | Out-Null
+    try {
+        if (-not ($currentDriver -and $driver)) {
+            if ($currentDriver -and $driverVersion -gt [version]'2.2.0') {
+                throw (L 'A newer PawnIO is registered without its driver service. Repair that version first.' 'Hay una versión más reciente de PawnIO registrada sin su servicio. Repara esa versión primero.')
+            }
+            $installer = Join-Path $stage 'PawnIO_setup.exe'
+            $uri = 'https://github.com/namazso/PawnIO.Setup/releases/download/2.2.0/PawnIO_setup.exe'
+            Invoke-WebRequest -Uri $uri -OutFile $installer -UseBasicParsing -TimeoutSec 90 -ErrorAction Stop
+            if ((Get-FileHash -LiteralPath $installer -Algorithm SHA256).Hash -ne '1F519A22E47187F70A1379A48CA604981C4FCF694F4E65B734AAA74A9FBA3032') {
+                throw (L 'PawnIO installer SHA-256 mismatch.' 'El SHA-256 del instalador de PawnIO no coincide.')
+            }
+            $process = Start-Process -FilePath $installer -ArgumentList '-install', '-silent' -Wait -PassThru -ErrorAction Stop
+            if ($process.ExitCode -eq 3010) {
+                $State.NeedsRestart = $true
+                Write-Warn (L 'PawnIO requires a restart before CPU temperature is available.' 'PawnIO requiere reiniciar para que esté disponible la temperatura del CPU.')
+            } elseif ($process.ExitCode -ne 0) {
+                throw ((L 'PawnIO setup returned code {0}.' 'El instalador de PawnIO devolvió el código {0}.') -f $process.ExitCode)
+            } elseif (-not (Get-CimInstance -ClassName Win32_SystemDriver -Filter "Name = 'PawnIO'" -ErrorAction Stop)) {
+                throw (L 'PawnIO setup exited without registering the driver.' 'El instalador de PawnIO terminó sin registrar el controlador.')
+            }
+        }
+
+        if (-not (Test-Path -LiteralPath $dll -PathType Leaf)) {
+            $zip = Join-Path $stage 'LibreHardwareMonitor.zip'
+            $uri = 'https://github.com/LibreHardwareMonitor/LibreHardwareMonitor/releases/download/v0.9.6/LibreHardwareMonitor.zip'
+            Invoke-WebRequest -Uri $uri -OutFile $zip -UseBasicParsing -TimeoutSec 90 -ErrorAction Stop
+            if ((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash -ne '086D9F1B5A99E643EDC2CFAAAC16051685B551E4C5AC0B32A57C58C0E529C001') {
+                throw (L 'LibreHardwareMonitor ZIP SHA-256 mismatch.' 'El SHA-256 del ZIP de LibreHardwareMonitor no coincide.')
+            }
+            $unpacked = Join-Path $stage 'provider'
+            Expand-Archive -LiteralPath $zip -DestinationPath $unpacked -ErrorAction Stop
+            if (-not (Test-Path -LiteralPath (Join-Path $unpacked 'LibreHardwareMonitorLib.dll') -PathType Leaf)) {
+                throw (L 'LibreHardwareMonitorLib.dll is missing from the verified ZIP.' 'Falta LibreHardwareMonitorLib.dll en el ZIP verificado.')
+            }
+            [IO.Directory]::Move($unpacked, $provider)
+        }
+        Write-Ok (L 'CPU temperature provider installed.' 'Proveedor de temperatura del CPU instalado.')
+    } finally { Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction SilentlyContinue }
+}
+
 function Invoke-StatusPanel($pc) {
     Write-Section (L 'STATUS PANEL  (kermasetup.netlify.app/estado)' 'PANEL DE ESTADO  (kermasetup.netlify.app/estado)')
     Write-Host (L '  This PC will send its state every 5 minutes: clock, apps, disk, network, RustDesk.' '  Este PC enviará su estado cada 5 minutos: hora, apps, disco, red, RustDesk.')
@@ -86,6 +139,13 @@ function Invoke-StatusPanel($pc) {
             else { Write-Fail ((L 'Could not reach the panel: {0}' 'No se pudo contactar con el panel: {0}') -f $_.Exception.Message) }
             return
         } finally { $pin = $null }
+    }
+
+    if ($pc.Type -eq 'Table') {
+        try { Install-CpuTemperatureProvider }
+        catch {
+            Write-Warn ((L 'CPU temperature setup failed: {0}. Status reporting will continue.' 'Falló la instalación del monitor de temperatura del CPU: {0}. El equipo seguirá reportando.') -f $_.Exception.Message)
+        }
     }
 
     # ---- tarea: cada 5 minutos y al encender, como SYSTEM
