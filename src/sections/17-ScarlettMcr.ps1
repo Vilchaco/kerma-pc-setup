@@ -92,7 +92,7 @@
         $headers['X-Scarlett-Invitation'] = $invite
         $route = 'enroll'
     }
-    . (Join-Path $Root 'libScarlettMcrHttp.ps1')
+    . (Join-Path $Root 'lib\ScarlettMcrHttp.ps1')
     $deadline = [datetime]::UtcNow.AddSeconds(90)
     $failures = 0
     $result = $null
