@@ -127,6 +127,33 @@ function Get-AcpiTemperatureC {
     if ($null -ne $maxCelsius) { return [Math]::Round($maxCelsius, 1) }
 }
 
+function Get-CpuPackageTemperatureC {
+    $programFiles = if ($env:ProgramW6432) { $env:ProgramW6432 } else { $env:ProgramFiles }
+    if (-not $programFiles) { return }
+    $dll = Join-Path $programFiles 'Kerma-Piloto-CPU\LibreHardwareMonitorLib.dll'
+    if (-not (Test-Path -LiteralPath $dll -PathType Leaf)) { return }
+
+    Get-Safe {
+        [void][Reflection.Assembly]::LoadFrom($dll)
+        $monitor = [LibreHardwareMonitor.Hardware.Computer]::new()
+        try {
+            $monitor.IsCpuEnabled = $true
+            $monitor.Open()
+            $max = $null
+            foreach ($processor in $monitor.Hardware) {
+                if ($processor.HardwareType -ne 'Cpu') { continue }
+                $processor.Update()
+                foreach ($sensor in $processor.Sensors) {
+                    if ($sensor.SensorType -ne 'Temperature' -or $sensor.Name -ne 'CPU Package' -or $null -eq $sensor.Value) { continue }
+                    $value = [double]$sensor.Value
+                    if ($value -ge -40 -and $value -le 150 -and ($null -eq $max -or $value -gt $max)) { $max = $value }
+                }
+            }
+            if ($null -ne $max) { [Math]::Round($max, 1) }
+        } finally { $monitor.Close() }
+    }
+}
+
 $os   = Get-Safe { Get-CimInstance Win32_OperatingSystem }
 $cs   = Get-Safe { Get-CimInstance Win32_ComputerSystem }
 $bios = Get-Safe { Get-CimInstance Win32_BIOS }
@@ -147,6 +174,7 @@ $hardware = @{
     cpu          = if ($cpu) { ([string]$cpu.Name).Trim() } else { $null }
     ram_gb       = if ($cs) { [Math]::Round($cs.TotalPhysicalMemory / 1GB, 1) } else { $null }
     acpi_max_temperature_c = Get-AcpiTemperatureC
+    cpu_package_temperature_c = Get-CpuPackageTemperatureC
 }
 $diskInfo = if ($disk) { @{ free_gb = [Math]::Round($disk.FreeSpace / 1GB, 1); total_gb = [Math]::Round($disk.Size / 1GB, 1) } } else { $null }
 if ($diskInfo -and $diskInfo.free_gb -lt 10) { [void]$Warnings.Add("Low disk space on C: ($($diskInfo.free_gb) GB free).") }
@@ -321,6 +349,10 @@ if ($Print) {
     Show (T 'Booted' 'Encendido')        $(if ($os) { $os.LastBootUpTime } else { '?' })
     Show (T 'Logged on' 'Sesion de')     $(if ($user) { $user } else { T 'nobody' 'nadie' })
     Show (T 'Hardware' 'Equipo')      "$($hardware.manufacturer) $($hardware.model) - S/N $($hardware.serial)"
+    $cpuTemperature = $hardware.cpu_package_temperature_c
+    Show (T 'CPU temperature' 'Temperatura CPU') $(if ($null -ne $cpuTemperature) {
+        '{0:0.0} {1}C' -f $cpuTemperature, [char]0xB0
+    } else { T 'Unavailable' 'No disponible' })
     $temperature = $hardware.acpi_max_temperature_c
     Show (T 'ACPI temperature' 'Temperatura ACPI') $(if ($null -ne $temperature) {
         '{0:0.0} {1}C' -f $temperature, [char]0xB0
