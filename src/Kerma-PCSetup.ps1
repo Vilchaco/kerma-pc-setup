@@ -114,6 +114,12 @@ New-Item -ItemType Directory -Path $logDir -Force | Out-Null
 $script:LogFile = Join-Path $logDir ("setup-{0}.log" -f (Get-Date -Format 'yyyyMMdd-HHmmss'))
 try { Start-Transcript -Path $script:LogFile | Out-Null } catch { $script:LogFile = '(-)' }
 
+function Read-ScarlettInstallChoice {
+    Write-Host (L '  1. Install / update the Scarlett agent' '  1. Instalar / actualizar el agente Scarlett')
+    Write-Host (L '  2. Skip the Scarlett agent' '  2. Omitir el agente Scarlett')
+    return ((Read-MenuChoice (L '  Scarlett agent' '  Agente Scarlett') 2) -eq 0)
+}
+
 # Ejecuta una seccion aislada: si falla, lo avisa y sigue con la siguiente
 function Invoke-Step([string]$fn, $pc) {
     try { & $fn $pc }
@@ -134,7 +140,7 @@ try {
     # ------------------------------------------- modo
     if (-not $Unattended -and -not $Mode) {
         Write-Host ''
-        Write-Host (L '  1. Automatic - applies this PC''s profile. Asks for missing details up front and offers the Scarlett choice during setup.' '  1. Automático: aplica el perfil del PC. Pide los datos faltantes al principio y ofrece la opción de Scarlett durante la instalación.')
+        Write-Host (L '  1. Automatic - applies this PC''s profile. Asks for missing details up front.' '  1. Automático: aplica el perfil del PC. Pide los datos faltantes al principio.')
         Write-Host (L '  2. Manual    - asks in every section, step by step.' '  2. Manual: pregunta en cada sección, paso a paso.')
         Write-Host (L '  3. Review    - shows the state of this PC and changes nothing.' '  3. Revisión: muestra el estado del PC y no cambia nada.')
         $m = Read-MenuChoice (L '  Mode' '  Modo') 3
@@ -179,11 +185,13 @@ try {
     Write-Host ((L '  Mode     : {0}' '  Modo     : {0}') -f $modeText) -ForegroundColor Cyan
     Write-Host ((L '  IP       : {0}' '  IP       : {0}') -f $(if ($selected.Net.IP) { $selected.Net.IP } else { L '(none - network left as it is)' '(ninguna: la red se queda como está)' })) -ForegroundColor Cyan
 
+    $installScarlett = $true
+
     # ------------------------------------------- en Automatico: todo lo que hay que preguntar, ahora
     if ($Auto -and -not $Unattended) {
         Write-Section (L 'BEFORE STARTING' 'ANTES DE EMPEZAR')
         if ($selected.Type -eq 'Table') {
-            Write-Note (L 'Setup will pause during configuration so you can install / update or skip the Scarlett agent.' 'Setup se detendrá durante la configuración para que elijas instalar / actualizar u omitir el agente Scarlett.')
+            $installScarlett = Read-ScarlettInstallChoice
         }
         if ($Prof.RustDesk -ne 'None' -and $selected.RustDesk -and -not $Secrets.RustDesk) {
             $Secrets.RustDesk = Read-NewSecret (L 'RustDesk common password' 'Contraseña común de RustDesk')
@@ -220,12 +228,7 @@ try {
     Write-Phase (L 'PHASE 4 - CONFIGURATION' 'FASE 4 - CONFIGURACIÓN')
     foreach ($s in @('Invoke-RemoteAccess', 'Invoke-AudioSetup')) { Invoke-Step $s $selected }
     if ($selected.Type -eq 'Table') {
-        $installScarlett = $true
-        if (-not $Unattended) {
-            Write-Host (L '  1. Install / update the Scarlett agent' '  1. Instalar / actualizar el agente Scarlett')
-            Write-Host (L '  2. Skip the Scarlett agent' '  2. Omitir el agente Scarlett')
-            $installScarlett = (Read-MenuChoice (L '  Scarlett agent' '  Agente Scarlett') 2) -eq 0
-        }
+        if (-not $Auto -and -not $Unattended) { $installScarlett = Read-ScarlettInstallChoice }
         if ($installScarlett) {
             Invoke-Step 'Invoke-ScarlettMcr' $selected
         } else {

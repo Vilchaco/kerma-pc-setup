@@ -51,7 +51,7 @@ Abre **[kermasetup.netlify.app/estado](https://kermasetup.netlify.app/estado)** 
 
 Cada PC registrado envía su estado cada 5 minutos: hora, apps, disco, red, equipo y tareas. Un PC que deja de reportar está apagado o sin red. Al configurar un PC, la sección *Panel de estado* pide el PIN una sola vez y lo cambia por una clave propia del PC. El PIN no se guarda en el PC.
 
-En **Resumen → Equipo**, el panel muestra la temperatura máxima que el firmware reporta por ACPI. La revisión de alertas puede avisar por Telegram si dos reportes separados por la revisión de cinco minutos alcanzan 85 °C. Ajusta el límite con `ALERT_ACPI_TEMP_C` en Netlify. El aviso de recuperación requiere una lectura nueva de al menos 5 °C por debajo del límite. Un reporte sin temperatura o una PC sin conexión no cuenta como recuperación.
+En **Resumen → Equipo**, el panel muestra la temperatura máxima que el firmware reporta por ACPI. Algunas placas entregan una lectura fija y la zona puede corresponder a la placa o al chasis. Para medir la temperatura del procesador se necesita un sensor específico de CPU. La revisión de alertas puede avisar por Telegram si dos reportes separados por la revisión de cinco minutos alcanzan 85 °C. Ajusta el límite con `ALERT_ACPI_TEMP_C` en Netlify. El aviso de recuperación requiere una lectura nueva de al menos 5 °C por debajo del límite. Un reporte sin temperatura o una PC sin conexión no cuenta como recuperación.
 
 Para ver lo mismo en el propio PC, sin enviar nada y sin cambiar nada:
 
@@ -65,11 +65,11 @@ El perfil de mesa instala el agente Scarlett para que arranque con Windows, incl
 
 En una PC nueva o de reemplazo, Setup muestra una huella. El administrador actualiza las solicitudes en el mismo diálogo, compara la huella y aprueba. Setup espera la aprobación hasta 90 segundos desde que contacta a MCR. Si el instalador ya terminó, ejecútalo de nuevo después de aprobar. Para usar una invitación explícita como alternativa, proporciona el código mediante la variable de entorno `KERMA_MCR_SCARLETT_INVITATION` del proceso que ejecuta Setup.
 
-En cada ejecución interactiva de Setup para una mesa, elige **Instalar / actualizar** u **Omitir** en la fase de configuración. Si el agente ya tiene una ficha local y conserva la misma clave e IP del perfil, Setup actualiza el agente, comprueba su respuesta local y conserva el registro sin contactar a MCR. Si cambia la clave o la IP, actualiza primero la asignación en MCR. Con una invitación explícita, Setup vuelve a solicitar el alta.
+En Setup interactivo para una mesa, elige **Instalar / actualizar** u **Omitir** en **Antes de empezar** en modo Automático o en **Configuración** en modo Manual. Con `-Unattended`, Setup instala o actualiza el agente directamente. Si el agente ya tiene una ficha local y conserva la misma clave e IP del perfil, Setup actualiza el agente, comprueba su respuesta local y conserva el registro sin contactar a MCR. Si cambia la clave o la IP, actualiza primero la asignación en MCR. Con una invitación explícita, Setup vuelve a solicitar el alta.
 
-Si Windows rechaza el certificado HTTPS al solicitar el alta, Setup interactivo ofrece instalar el certificado incluido. Setup valida su SHA-256 y vigencia, pide confirmación para agregarlo a las entidades raíz de confianza de **Equipo local** y reintenta el alta. Si prefieres instalarlo por separado o vas a usar `-Unattended`, ejecuta antes `Instalar-Certificado-MCR.bat` **como administrador** en la PC de mesa.
+Setup y `Diagnosticar-MCR.bat` validan la vigencia, el nombre y la huella SHA-256 exacta del certificado presentado por `https://192.168.3.254` en las solicitudes de alta de Scarlett. La confianza se limita a esas solicitudes. Al renovar el certificado de MCR, actualiza la huella en `src/lib/ScarlettMcrHttp.ps1` y distribuye el paquete actualizado.
 
-Para comprobar la conexión, ejecuta `Diagnosticar-MCR.bat` desde el paquete extraído. La prueba sin credenciales debe llegar por HTTPS a `192.168.3.254` y recibir HTTP `400`. Para revertir la importación, elimina únicamente ese certificado del almacén raíz de Equipo local con `certlm.msc`.
+Ejecuta `Diagnosticar-MCR.bat` desde el paquete extraído para verificar TLS. La prueba sin credenciales debe recibir HTTP `400`. Si instalaste el certificado de la versión piloto en **Equipo local**, revisa si otros clientes internos dependen de él y retira únicamente esa entrada de **Raíz** con `certlm.msc` una vez migrados. La huella que muestra Windows para identificar la entrada es `5B95F638AE8FFA80E781299A6DFEAE483E1ECE1D`.
 
 La regla del agente acepta conexiones al puerto TCP 8765 desde `192.168.3.254`. El botón de reinicio de MCR, Companion y el panel de Setup usan la misma rutina local.
 

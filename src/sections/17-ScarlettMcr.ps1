@@ -84,42 +84,36 @@
         return
     }
     $headers['X-Scarlett-Setup-Key'] = [string]$pc.Key
-    $endpoint = "https://$controller/api/scarlett/auto-enroll"
+    $route = 'auto-enroll'
     if ($invite) {
         if ($invite -cnotmatch '^[A-Za-z0-9_-]{43}$') {
             throw ((L 'Copy the full 43-character invitation from MCR (received {0} characters).' 'Copia la invitacion completa de 43 caracteres desde MCR (se recibieron {0}).') -f $invite.Length)
         }
         $headers['X-Scarlett-Invitation'] = $invite
-        $endpoint = "https://$controller/api/scarlett/enroll"
+        $route = 'enroll'
     }
+    . (Join-Path $Root 'libScarlettMcrHttp.ps1')
     $deadline = [datetime]::UtcNow.AddSeconds(90)
     $failures = 0
+    $result = $null
     $approvalShown = $false
-    $certificateOffered = $false
+    $lastRetryStatus = $null
     do {
+        $remainingMs = [int]($deadline - [datetime]::UtcNow).TotalMilliseconds
+        if ($remainingMs -le 0) { break }
+        $status = $null
         try {
-            $result = Invoke-RestMethod -Method Post -Uri $endpoint -Headers $headers `
-                -UseBasicParsing -TimeoutSec 12 -MaximumRedirection 0
-            $failures = 0
-        } catch {
-            $failure = $_.Exception
-            $status = if ($failure.Response) { [int]$failure.Response.StatusCode } else { [string]$failure.Status }
-            if ($status -eq 'TrustFailure' -and -not $Unattended -and -not $certificateOffered) {
-                $certificateOffered = $true
-                Write-Warn (L 'Windows could not validate the MCR certificate.' 'Windows no pudo validar el certificado de MCR.')
-                . (Join-Path $Root 'lib\ScarlettMcrCertificate.ps1')
-                if (Install-ScarlettMcrCertificate (Join-Path $Root 'Kerma-MCR-HTTPS.cer')) {
-                    $failures = 0
-                    $deadline = [datetime]::UtcNow.AddSeconds(90)
-                    continue
-                }
-                throw (L 'The Scarlett agent is installed. Enrollment was skipped because certificate installation was declined.' 'El agente Scarlett está instalado. Se omitió el alta porque rechazaste la instalación del certificado.')
-            }
+            $response = Invoke-ScarlettMcrRequest -Route $route -Headers $headers -TimeoutMs ([Math]::Min(12000, $remainingMs))
+            if ($response.Code -lt 200 -or $response.Code -ge 300) { $status = $response.Code }
+        } catch [Net.WebException] {
+            $status = [string]$_.Exception.Status
+        }
+        if ($null -ne $status) {
             $failures++
             if ($failures -ge 3 -or $status -notin @(502, 503, 504, 'ConnectFailure', 'Timeout', 'ReceiveFailure', 'ConnectionClosed')) {
                 $message = switch ($status) {
-                    'TrustFailure' { L 'Windows could not validate the MCR certificate. Run Diagnosticar-MCR.bat and check the certificate and date.' 'Windows no pudo validar el certificado de MCR. Ejecuta Diagnosticar-MCR.bat y revisa el certificado y la fecha.' }
-                    'SecureChannelFailure' { L 'The TLS handshake with MCR failed. Run Diagnosticar-MCR.bat.' 'Falló la negociación TLS con MCR. Ejecuta Diagnosticar-MCR.bat.' }
+                    'TrustFailure' { L 'The MCR certificate could not be verified against the pinned fingerprint. Run Diagnosticar-MCR.bat.' 'No se pudo verificar el certificado de MCR con la huella fijada. Ejecuta Diagnosticar-MCR.bat.' }
+                    'SecureChannelFailure' { L 'TLS with MCR failed. Run Diagnosticar-MCR.bat and verify the pinned certificate.' 'Falló TLS con MCR. Ejecuta Diagnosticar-MCR.bat y verifica el certificado fijado.' }
                     { $_ -in @('ConnectFailure', 'Timeout', 'ReceiveFailure', 'ConnectionClosed', 'NameResolutionFailure', 'ProxyNameResolutionFailure') } {
                         L 'Check access to 192.168.3.254 on TCP 443 with Diagnosticar-MCR.bat.' 'Comprueba el acceso a 192.168.3.254 por TCP 443 con Diagnosticar-MCR.bat.'
                     }
@@ -144,9 +138,13 @@
                 $label = L 'Scarlett enrollment failed' 'Falló el alta de Scarlett'
                 throw "${label} ($status). $message"
             }
-            Start-Sleep -Seconds 2
+            $lastRetryStatus = $status
+            Start-Sleep -Milliseconds ([Math]::Max(0, [Math]::Min(2000, [int]($deadline - [datetime]::UtcNow).TotalMilliseconds)))
             continue
         }
+        $failures = 0
+        $lastRetryStatus = $null
+        $result = $response.Body | ConvertFrom-Json
         if (-not $result.pending) { break }
         if (-not $approvalShown) {
             $sha = [Security.Cryptography.SHA256]::Create()
@@ -158,8 +156,11 @@
             Write-Note ((L 'Approve {0} in Scarlett automatic enrollment. Fingerprint: {1}' 'Aprueba {0} en Alta automatica de Scarlett. Huella: {1}') -f $pc.Key, $fingerprint)
             $approvalShown = $true
         }
-        Start-Sleep -Seconds 5
+        Start-Sleep -Milliseconds ([Math]::Max(0, [Math]::Min(5000, [int]($deadline - [datetime]::UtcNow).TotalMilliseconds)))
     } while ([datetime]::UtcNow -lt $deadline)
+    if ($null -ne $lastRetryStatus) {
+        throw ((L 'Could not complete the connection to MCR before the enrollment deadline ({0}). Run Diagnosticar-MCR.bat.' 'No se pudo completar la conexión con MCR antes del límite de alta ({0}). Ejecuta Diagnosticar-MCR.bat.') -f $lastRetryStatus)
+    }
     if (-not $result.id -and $approvalShown) {
         Write-Warn (L 'MCR enrollment pending approval. After approving, run Setup again.' 'Registro pendiente de aprobacion en MCR. Despues de aprobarlo, vuelve a ejecutar Setup.')
         Add-Change (L 'Scarlett enrollment pending approval' 'Registro de Scarlett pendiente de aprobacion')
