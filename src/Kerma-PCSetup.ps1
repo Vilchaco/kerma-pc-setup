@@ -115,9 +115,7 @@ $script:LogFile = Join-Path $logDir ("setup-{0}.log" -f (Get-Date -Format 'yyyyM
 try { Start-Transcript -Path $script:LogFile | Out-Null } catch { $script:LogFile = '(-)' }
 
 function Read-ScarlettInstallChoice {
-    Write-Host (L '  1. Install / update the Scarlett agent' '  1. Instalar / actualizar el agente Scarlett')
-    Write-Host (L '  2. Skip the Scarlett agent' '  2. Omitir el agente Scarlett')
-    return ((Read-MenuChoice (L '  Scarlett agent' '  Agente Scarlett') 2) -eq 0)
+    return (Ask-YesNo (L '  Install / update the Scarlett agent?' '  ¿Instalar / actualizar el agente Scarlett?') -PromptInAuto)
 }
 
 # Ejecuta una seccion aislada: si falla, lo avisa y sigue con la siguiente

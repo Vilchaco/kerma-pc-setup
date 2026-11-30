@@ -102,8 +102,8 @@ function Test-SameUserAsConsole {
 
 # ---------------------------- preguntas ------------------------------
 # En modo Automatico no se pregunta: se usa el valor del perfil.
-function Ask-YesNo([string]$prompt, [bool]$default = $false) {
-    if ($script:Auto) {
+function Ask-YesNo([string]$prompt, [bool]$default = $false, [switch]$PromptInAuto) {
+    if ($script:Auto -and -not $PromptInAuto) {
         $txt = if ($default) { L 'yes' 'si' } else { 'no' }
         Write-Host ("$prompt -> $txt ({0})" -f (L 'automatic' 'automático')) -ForegroundColor DarkGray
         return $default
