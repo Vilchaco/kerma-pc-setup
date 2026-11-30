@@ -89,7 +89,7 @@ main{padding:22px 24px 70px;max-width:1500px;margin:0 auto}
 .badge.ok{background:rgba(95,184,120,.12)}.badge.warn{background:rgba(244,201,93,.12)}.badge.bad{background:rgba(224,85,85,.13)}.badge.off{background:rgba(207,206,210,.1);color:var(--mut)}
 .issues{display:grid;gap:8px;font-size:12.5px}
 .issues div{display:flex;gap:7px;align-items:baseline}
-.metrics{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+.metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(115px,1fr));gap:8px}
 .metric{background:var(--card2);border-radius:10px;padding:8px 10px;min-width:0}
 .metric small{display:block;color:var(--mut);font-size:11px;text-transform:uppercase;letter-spacing:.5px}
 .metric b{font-weight:500;font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:block}
@@ -377,6 +377,7 @@ function card(p, now) {
     return `<span class="app ${st === 'bad' ? 'st-bad' : ''}" title="${esc(a.name + ': ' + t + (a.version ? ' · ' + cleanVer(a.version) : ''))}"><span class="dot ${d}"></span>${esc(a.name.replace(/ \(.*\)$/, ''))}</span>`;
   }).join('');
   const disk = p.disk && p.disk.total_gb ? `${Math.round(p.disk.free_gb)} GB` : '?';
+  const cpu = p.cpu_temperature_24h;
   const shownIssues = issues.filter((i) => i[0] !== 'off');
   return `<article class="card h-${h}" data-open="${esc(p.id)}">
     <div class="card-top">
@@ -392,6 +393,7 @@ function card(p, now) {
       <div>${syncControl(p)}</div>
     </div>
     <div class="metrics">
+      <div class="metric"><small>Temperatura CPU</small><b>${formatTemperature(cpu?.latest_c)}</b>${cpu ? `<small title="${esc(dateTime(cpu.latest_at))}">${since(cpu.latest_at, now)}</small>` : ''}</div>
       <div class="metric"><small>Reportó</small><b>${since(p.received_at, now)}</b></div>
       <div class="metric"><small>Encendido</small><b>${duration(p.windows && p.windows.boot_time, now)}</b></div>
       <div class="metric"><small>Disco libre</small><b class="${p.disk && p.disk.free_gb < 10 ? 'warn' : ''}">${disk}</b></div>
@@ -429,8 +431,15 @@ function renderDrawer(full) {
   if (drawer.tab === 'logs') loadLogs(p.id);
 }
 
+const temperatureFormat = new Intl.NumberFormat('es-MX', { style: 'unit', unit: 'celsius', maximumFractionDigits: 1 });
+
+function formatTemperature(value) {
+  return Number.isFinite(value) ? temperatureFormat.format(value) : 'No disponible';
+}
+
 function tabResumen(p, now, a) {
   const w = p.windows || {}, hw = p.hardware || {}, c = p.clock || {}, f = lastFix(p);
+  const cpu = p.cpu_temperature_24h;
   return `${a.issues.length ? `<div class="sect"><h4>Avisos</h4><div class="issues">${a.issues.map((i) => `<div class="${i[0] === 'off' ? 'mut' : i[0]}"><span>•</span><span>${esc(i[1])}</span></div>`).join('')}</div></div>` : ''}
   <div class="sect"><h4>Reloj</h4>${kv([
     ['Desfase', `<span class="mono ${clockCls(c.offset_s)}">${fmtOff(c.offset_s)}</span> <span class="mut">(${esc(c.server || '?')})</span> &nbsp;${syncControl(p)}`, true],
@@ -439,6 +448,9 @@ function tabResumen(p, now, a) {
   <div class="sect"><h4>Equipo</h4>${kv([['Tipo', [p.type, p.game].filter(Boolean).join(' · ')], ['Usuario', p.user || 'sin sesión abierta'],
     ['Encendido', `${duration(w.boot_time, now)} (desde ${dateTime(w.boot_time)})`], ['Último reporte', `${since(p.received_at, now)} (${dateTime(p.received_at)})`],
     ['Modelo', [hw.manufacturer, hw.model].filter(Boolean).join(' ')], ['Nº de serie', hw.serial], ['CPU', hw.cpu], ['RAM', hw.ram_gb ? hw.ram_gb + ' GB' : null],
+    ['Temperatura del CPU', cpu ? `${formatTemperature(cpu.latest_c)} · ${dateTime(cpu.latest_at)}` : 'No disponible'],
+    ['Máxima del CPU (24 h)', cpu ? `${formatTemperature(cpu.max_c)} · ${dateTime(cpu.max_at)}` : 'No disponible'],
+    ['Promedio del CPU (24 h)', formatTemperature(cpu?.average_c)],
     ['Disco C:', p.disk ? `${p.disk.free_gb} GB libres de ${p.disk.total_gb} GB` : null]])}</div>
   <div class="sect"><h4>Windows</h4>${kv([['Edición', w.caption], ['Versión', `${w.display_version || ''} (build ${w.build || '?'})`], ['Setup Kerma', 'v' + (p.script_version || '?')]])}</div>
   <div class="sect"><h4>Audio y acceso remoto</h4>${kv([...((p.focusrite || []).length || p.scarlett ? scarlettRows(p) : [['Focusrite', 'no conectada']]),

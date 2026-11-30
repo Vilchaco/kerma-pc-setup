@@ -114,6 +114,10 @@ New-Item -ItemType Directory -Path $logDir -Force | Out-Null
 $script:LogFile = Join-Path $logDir ("setup-{0}.log" -f (Get-Date -Format 'yyyyMMdd-HHmmss'))
 try { Start-Transcript -Path $script:LogFile | Out-Null } catch { $script:LogFile = '(-)' }
 
+function Read-ScarlettInstallChoice {
+    return (Ask-YesNo (L '  Install / update the Scarlett agent?' '  ¿Instalar / actualizar el agente Scarlett?') -default $true -PromptInAuto)
+}
+
 # Ejecuta una seccion aislada: si falla, lo avisa y sigue con la siguiente
 function Invoke-Step([string]$fn, $pc) {
     try { & $fn $pc }
@@ -134,7 +138,7 @@ try {
     # ------------------------------------------- modo
     if (-not $Unattended -and -not $Mode) {
         Write-Host ''
-        Write-Host (L '  1. Automatic - applies this PC''s profile. Only asks at the start what it cannot know.' '  1. Automático: aplica el perfil del PC. Solo pregunta al principio lo que no puede saber.')
+        Write-Host (L '  1. Automatic - applies this PC''s profile. Asks for missing details up front.' '  1. Automático: aplica el perfil del PC. Pide los datos faltantes al principio.')
         Write-Host (L '  2. Manual    - asks in every section, step by step.' '  2. Manual: pregunta en cada sección, paso a paso.')
         Write-Host (L '  3. Review    - shows the state of this PC and changes nothing.' '  3. Revisión: muestra el estado del PC y no cambia nada.')
         $m = Read-MenuChoice (L '  Mode' '  Modo') 3
@@ -179,9 +183,14 @@ try {
     Write-Host ((L '  Mode     : {0}' '  Modo     : {0}') -f $modeText) -ForegroundColor Cyan
     Write-Host ((L '  IP       : {0}' '  IP       : {0}') -f $(if ($selected.Net.IP) { $selected.Net.IP } else { L '(none - network left as it is)' '(ninguna: la red se queda como está)' })) -ForegroundColor Cyan
 
+    $installScarlett = $true
+
     # ------------------------------------------- en Automatico: todo lo que hay que preguntar, ahora
     if ($Auto -and -not $Unattended) {
-        Write-Section (L 'BEFORE STARTING  (then you can leave the PC working)' 'ANTES DE EMPEZAR  (luego puedes dejar el PC trabajando)')
+        Write-Section (L 'BEFORE STARTING' 'ANTES DE EMPEZAR')
+        if ($selected.Type -eq 'Table') {
+            $installScarlett = Read-ScarlettInstallChoice
+        }
         if ($Prof.RustDesk -ne 'None' -and $selected.RustDesk -and -not $Secrets.RustDesk) {
             $Secrets.RustDesk = Read-NewSecret (L 'RustDesk common password' 'Contraseña común de RustDesk')
         }
@@ -202,10 +211,9 @@ try {
             $ipNew = Read-Host (L '  Static IP for this PC (Enter = leave the network as it is)' '  IP fija para este PC (Enter = dejar la red como está)')
             if (Test-IPv4 $ipNew) { $selected.Net.IP = $ipNew.Trim(); $selected.IPSource = 'typed' }
         }
-        Read-ScarlettInvitation $selected
         Resolve-AutostartPathsUpfront $selected
         Write-Host ''
-        Write-Ok (L 'All set - from here on it runs by itself.' 'Listo: a partir de aquí funciona solo.')
+        Write-Ok (L 'Initial setup choices saved.' 'Se guardaron las opciones iniciales.')
     }
 
     # ------------------------------------------- fases
@@ -216,7 +224,16 @@ try {
     Write-Phase (L 'PHASE 3 - PROGRAMS' 'FASE 3 - PROGRAMAS')
     Invoke-Step 'Invoke-InstallPrograms' $selected
     Write-Phase (L 'PHASE 4 - CONFIGURATION' 'FASE 4 - CONFIGURACIÓN')
-    foreach ($s in @('Invoke-RemoteAccess', 'Invoke-AudioSetup', 'Invoke-ScarlettMcr', 'Invoke-ProgramSettings', 'Invoke-KermaRemote', 'Invoke-SatelliteSetup', 'Invoke-AppAutostart', 'Invoke-TaskbarPins', 'Invoke-Wallpaper')) { Invoke-Step $s $selected }
+    foreach ($s in @('Invoke-RemoteAccess', 'Invoke-AudioSetup')) { Invoke-Step $s $selected }
+    if ($selected.Type -eq 'Table') {
+        if (-not $Auto -and -not $Unattended) { $installScarlett = Read-ScarlettInstallChoice }
+        if ($installScarlett) {
+            Invoke-Step 'Invoke-ScarlettMcr' $selected
+        } else {
+            Write-Skip (L 'Scarlett agent skipped.' 'Se omitió el agente Scarlett.')
+        }
+    }
+    foreach ($s in @('Invoke-ProgramSettings', 'Invoke-KermaRemote', 'Invoke-SatelliteSetup', 'Invoke-AppAutostart', 'Invoke-TaskbarPins', 'Invoke-Wallpaper')) { Invoke-Step $s $selected }
     Write-Phase (L 'PHASE 5 - MONITORING' 'FASE 5 - VIGILANCIA')
     Invoke-Step 'Invoke-StatusPanel' $selected
     Write-Phase (L 'PHASE 6 - CHECK AND SUMMARY' 'FASE 6 - COMPROBACIÓN Y RESUMEN')

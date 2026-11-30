@@ -1,17 +1,6 @@
-function Read-ScarlettInvitation($pc) {
-    if ($pc.Type -ne 'Table' -or $Unattended -or $script:Secrets.ScarlettInvitation) { return }
-    $configPath = Join-Path $env:ProgramData 'KermaGames\ScarlettReset\config.json'
-    try {
-        $current = Get-Content -LiteralPath $configPath -Raw -ErrorAction Stop | ConvertFrom-Json
-        if ($current.mcrDeviceId -and $current.mcrSetupKey -eq $pc.Key -and $current.mcrSetupAddress -eq $pc.Net.IP) { return }
-    } catch { }
-    $script:Secrets.ScarlettInvitation = Read-Secret (L '  MCR invitation for this table (Enter to register later)' '  Invitacion de MCR para esta mesa (Enter para registrar despues)')
-}
-
-function Invoke-ScarlettMcr($pc) {
+﻿function Invoke-ScarlettMcr($pc) {
     if ($pc.Type -ne 'Table') { return }
     Write-Section (L 'SCARLETT IN KERMA MCR' 'SCARLETT EN KERMA MCR')
-    if (-not $script:Auto) { Read-ScarlettInvitation $pc }
 
     $shared = Initialize-KermaDataDir
     Copy-Item -LiteralPath (Join-Path $Root 'Kerma-ScarlettReset.ps1') -Destination $shared -Force
@@ -88,30 +77,112 @@ function Invoke-ScarlettMcr($pc) {
     if (-not $health.ok) { throw 'Scarlett agent did not answer its local health check on port 8765.' }
     Add-Change (L 'Scarlett agent installed' 'Agente Scarlett instalado')
 
-    $invite = $script:Secrets.ScarlettInvitation
-    if (-not $invite) {
-        if ($config.mcrDeviceId -and $config.mcrSetupKey -eq $pc.Key -and $config.mcrSetupAddress -eq $pc.Net.IP) {
-            Write-Ok ((L 'Scarlett already enrolled: {0}' 'Scarlett ya registrada: {0}') -f $config.mcrDeviceId)
-        } else {
-            Write-Warn (L 'MCR enrollment pending: run Setup with a table invitation.' 'Registro en MCR pendiente: ejecuta Setup con una invitacion de mesa.')
-        }
+    $invite = ([string]$script:Secrets.ScarlettInvitation) -replace '\s', ''
+    if (-not $invite -and $config.mcrDeviceId -and $pc.Net.IP -and
+        $config.mcrSetupKey -eq $pc.Key -and $config.mcrSetupAddress -eq $pc.Net.IP) {
+        Write-Ok (L 'Scarlett agent updated. Existing MCR registration retained.' 'Agente Scarlett actualizado. Se conservó el registro existente en MCR.')
         return
     }
-    if ($invite -cnotmatch '^[A-Za-z0-9_-]{43}$') { throw 'Invalid Scarlett MCR invitation format.' }
-    $headers['X-Scarlett-Invitation'] = $invite
     $headers['X-Scarlett-Setup-Key'] = [string]$pc.Key
-    for ($attempt = 1; $attempt -le 3; $attempt++) {
-        try {
-            $result = Invoke-RestMethod -Method Post -Uri 'https://mcr.kermagames.local/api/scarlett/enroll' `
-                -Headers $headers -UseBasicParsing -TimeoutSec 15 -MaximumRedirection 0
-            break
-        } catch {
-            $status = if ($_.Exception.Response) { [int]$_.Exception.Response.StatusCode } else { 'network/TLS' }
-            if ($attempt -eq 3 -or $status -notin @(502, 503, 504, 'network/TLS')) {
-                throw "Scarlett MCR enrollment pending ($status). Retry Setup with the same invitation before it expires."
-            }
-            Start-Sleep -Seconds 2
+    $route = 'auto-enroll'
+    if ($invite) {
+        if ($invite -cnotmatch '^[A-Za-z0-9_-]{43}$') {
+            throw ((L 'Copy the full 43-character invitation from MCR (received {0} characters).' 'Copia la invitacion completa de 43 caracteres desde MCR (se recibieron {0}).') -f $invite.Length)
         }
+        $headers['X-Scarlett-Invitation'] = $invite
+        $route = 'enroll'
+    }
+    . (Join-Path $Root 'lib\ScarlettMcrHttp.ps1')
+    $deadline = [datetime]::UtcNow.AddSeconds(90)
+    $failures = 0
+    $result = $null
+    $approvalShown = $false
+    $lastRetryStatus = $null
+    do {
+        $remainingMs = [int]($deadline - [datetime]::UtcNow).TotalMilliseconds
+        if ($remainingMs -le 0) { break }
+        $status = $null
+        try {
+            $response = Invoke-ScarlettMcrRequest -Route $route -Headers $headers -TimeoutMs ([Math]::Min(12000, $remainingMs))
+            if ($response.Code -lt 200 -or $response.Code -ge 300) { $status = $response.Code }
+        } catch [Net.WebException] {
+            $status = [string]$_.Exception.Status
+        }
+        if ($null -ne $status) {
+            $failures++
+            if ($failures -ge 3 -or $status -notin @(502, 503, 504, 'ConnectFailure', 'Timeout', 'ReceiveFailure', 'ConnectionClosed')) {
+                $message = switch ($status) {
+                    'TrustFailure' { L 'The MCR certificate could not be verified against the pinned fingerprint. Run Diagnosticar-MCR.bat.' 'No se pudo verificar el certificado de MCR con la huella fijada. Ejecuta Diagnosticar-MCR.bat.' }
+                    'SecureChannelFailure' { L 'TLS with MCR failed. Run Diagnosticar-MCR.bat and verify the pinned certificate.' 'Falló TLS con MCR. Ejecuta Diagnosticar-MCR.bat y verifica el certificado fijado.' }
+                    { $_ -in @('ConnectFailure', 'Timeout', 'ReceiveFailure', 'ConnectionClosed', 'NameResolutionFailure', 'ProxyNameResolutionFailure') } {
+                        L 'Check access to 192.168.3.254 on TCP 443 with Diagnosticar-MCR.bat.' 'Comprueba el acceso a 192.168.3.254 por TCP 443 con Diagnosticar-MCR.bat.'
+                    }
+                    401 {
+                        if ($invite) { L 'Verify the table key or generate a new invitation in MCR.' 'Verifica la clave de mesa o genera una nueva invitación en MCR.' }
+                        else { L 'MCR rejected the enrollment credentials.' 'MCR rechazó las credenciales de alta.' }
+                    }
+                    403 {
+                        if ($invite) { L 'Verify that MCR allows enrollment by invitation from this PC.' 'Verifica que MCR permita el alta por invitación desde esta PC.' }
+                        else { L 'Confirm the Setup key and reserved IP in Scarlett automatic enrollment.' 'Confirma la clave de Setup y la IP reservada en Alta automática de Scarlett.' }
+                    }
+                    404 {
+                        if ($invite) { L 'Enrollment by invitation is unavailable on this MCR.' 'Este MCR no tiene disponible el alta por invitación.' }
+                        else { L 'Automatic enrollment is unavailable on this MCR.' 'Este MCR no tiene disponible el alta automática.' }
+                    }
+                    409 {
+                        if ($invite) { L 'Check the existing registration in MCR. If the invitation was already used, generate another one.' 'Revisa el registro existente en MCR. Si la invitación ya se usó, genera otra.' }
+                        else { L 'Check the pending request or table assignment in MCR.' 'Revisa la solicitud pendiente o la asignación de la mesa en MCR.' }
+                    }
+                    default { L 'Check the MCR connection with Diagnosticar-MCR.bat and retry Setup.' 'Comprueba la conexión con Diagnosticar-MCR.bat y vuelve a ejecutar Setup.' }
+                }
+                $label = L 'Scarlett enrollment failed' 'Falló el alta de Scarlett'
+                if ($status -eq 403 -and -not $invite -and -not $script:Auto -and -not $Unattended) {
+                    Write-Warn "${label} ($status). $message"
+                    Write-Note ((L 'Setup key: {0} | Profile IP: {1}' 'Clave de Setup: {0} | IP del perfil: {1}') -f $pc.Key, $pc.Net.IP)
+                    if (Ask-YesNo (L '  Retry enrollment now? (No continues Setup with enrollment pending)' '  ¿Reintentar el alta ahora? (No continúa Setup con el alta pendiente)')) {
+                        $deadline = [datetime]::UtcNow.AddSeconds(90)
+                        $failures = 0
+                        $lastRetryStatus = $null
+                        $approvalShown = $false
+                        $result = $null
+                        continue
+                    }
+                    Add-Change (L 'Scarlett enrollment pending (403)' 'Alta de Scarlett pendiente (403)')
+                    return
+                }
+                throw "${label} ($status). $message"
+            }
+            $lastRetryStatus = $status
+            Start-Sleep -Milliseconds ([Math]::Max(0, [Math]::Min(2000, [int]($deadline - [datetime]::UtcNow).TotalMilliseconds)))
+            continue
+        }
+        $failures = 0
+        $lastRetryStatus = $null
+        $result = $response.Body | ConvertFrom-Json
+        if (-not $result.pending) { break }
+        if (-not $approvalShown) {
+            $sha = [Security.Cryptography.SHA256]::Create()
+            try {
+                $bytes = $sha.ComputeHash([Text.Encoding]::ASCII.GetBytes($config.token))
+                $fingerprint = [BitConverter]::ToString($bytes, 0, 8).Replace('-', '')
+            } finally { $sha.Dispose() }
+            if ($fingerprint -cne $result.fingerprint) { throw 'MCR returned a different Scarlett fingerprint.' }
+            Write-Note ((L 'Approve {0} in Scarlett automatic enrollment. Fingerprint: {1}' 'Aprueba {0} en Alta automatica de Scarlett. Huella: {1}') -f $pc.Key, $fingerprint)
+            $approvalShown = $true
+            if (-not $script:Auto -and -not $Unattended) {
+                if (-not (Ask-YesNo (L '  Wait for MCR approval now?' '  ¿Esperar ahora la aprobación de MCR?'))) { break }
+                $deadline = [datetime]::UtcNow.AddSeconds(90)
+            }
+        }
+        Start-Sleep -Milliseconds ([Math]::Max(0, [Math]::Min(5000, [int]($deadline - [datetime]::UtcNow).TotalMilliseconds)))
+    } while ([datetime]::UtcNow -lt $deadline)
+    if ($null -ne $lastRetryStatus) {
+        throw ((L 'Could not complete the connection to MCR before the enrollment deadline ({0}). Run Diagnosticar-MCR.bat.' 'No se pudo completar la conexión con MCR antes del límite de alta ({0}). Ejecuta Diagnosticar-MCR.bat.') -f $lastRetryStatus)
+    }
+    if (-not $result.id -and $approvalShown) {
+        Write-Warn (L 'MCR enrollment pending approval. After approving, run Setup again.' 'Registro pendiente de aprobacion en MCR. Despues de aprobarlo, vuelve a ejecutar Setup.')
+        Add-Change (L 'Scarlett enrollment pending approval' 'Registro de Scarlett pendiente de aprobacion')
+        return
     }
     if (-not $result.ok -or -not $result.id) { throw 'MCR returned an invalid enrollment response.' }
     $config.mcrDeviceId = [string]$result.id

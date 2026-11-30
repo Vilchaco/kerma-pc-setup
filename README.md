@@ -51,6 +51,12 @@ Abre **[kermasetup.netlify.app/estado](https://kermasetup.netlify.app/estado)** 
 
 Cada PC registrado envía su estado cada 5 minutos: hora, apps, disco, red, equipo y tareas. Un PC que deja de reportar está apagado o sin red. Al configurar un PC, la sección *Panel de estado* pide el PIN una sola vez y lo cambia por una clave propia del PC. El PIN no se guarda en el PC.
 
+El panel muestra la última lectura de **CPU Package** en la tarjeta de la PC. En **Resumen → Equipo** muestra el máximo observado y el promedio de las últimas 24 horas. Ambos se calculan con una lectura válida por intervalo de cinco minutos.
+
+Al configurar el panel de estado en una PC de mesa, Setup instala **PawnIO 2.2.0** y **LibreHardwareMonitor v0.9.6** para .NET Framework. Usa las descargas oficiales con versiones y SHA-256 fijos, conserva un PawnIO compatible ya instalado y usa el instalador silencioso sin reiniciar por su cuenta. Si el instalador requiere reiniciar, Setup lo indica al final. La biblioteca queda en `C:\Program Files\Kerma-LibreHardwareMonitor-0.9.6` y la lee `Kerma - Status` como `SYSTEM`. BJ03 conserva compatibilidad con su carpeta piloto. Si el proveedor falla o el sensor no está disponible, la PC sigue reportando los demás datos. [PawnIO](https://github.com/namazso/PawnIO.Setup/releases/tag/2.2.0) · [LibreHardwareMonitor](https://github.com/LibreHardwareMonitor/LibreHardwareMonitor/releases/tag/v0.9.6)
+
+Telegram usa **CPU Package**. Por defecto, envía un aviso cuando dos reportes válidos, separados por al menos cinco minutos, alcanzan 85 °C o más. El umbral se configura con `ALERT_CPU_TEMP_C` en Netlify. La recuperación requiere una lectura válida al menos 5 °C por debajo del umbral.
+
 Para ver lo mismo en el propio PC, sin enviar nada y sin cambiar nada:
 
 ```bat
@@ -59,11 +65,17 @@ Kerma-PCSetup.bat -Check
 
 ## Registrar Scarlett en Kerma MCR
 
-El perfil de mesa instala el agente Scarlett al arrancar Windows, incluso antes de iniciar sesión. Para registrar una mesa por primera vez, abre **Scarlett → Invitar PC de mesa** en MCR como administrador. Selecciona la mesa del catálogo, escribe su clave en el inventario de Setup (por ejemplo, `BJ01`) y la IP reservada del PC. Pega el código en Kerma Setup. MCR comprueba que el agente responde y registra el dispositivo automáticamente. La invitación caduca a las 24 horas.
+El perfil de mesa instala el agente Scarlett para que arranque con Windows, incluso antes de iniciar sesión. En el MCR de la red interna, un administrador guarda una asignación en **Scarlett → Alta automática** con la mesa del catálogo, la clave de Setup y la IP reservada del PC. Al ejecutar Setup en esa PC, una instalación con el token Scarlett existente se confirma automáticamente.
 
-En una instalación sin supervisión, proporciona la invitación mediante la variable de entorno `KERMA_MCR_SCARLETT_INVITATION` del proceso que ejecuta Setup. Si falla la conexión, vuelve a ejecutar Setup con el mismo código vigente. Para cambiar la IP de una mesa, genera una invitación con la nueva IP. El token local y el registro de MCR se conservan durante una actualización.
+En una PC nueva o de reemplazo, Setup muestra una huella. El administrador actualiza las solicitudes en el mismo diálogo, compara la huella y aprueba. En modo Manual, al aparecer la huella puedes esperar hasta 90 segundos o continuar con el alta pendiente. En Automático, Setup consulta la aprobación durante un máximo de 90 segundos. Si Setup ya continuó, vuelve a ejecutar el paso de Scarlett después de aprobar. Para usar una invitación explícita como alternativa, proporciona el código mediante la variable de entorno `KERMA_MCR_SCARLETT_INVITATION` del proceso que ejecuta Setup.
 
-El PC debe resolver `mcr.kermagames.local` y confiar en el certificado HTTPS del MCR interno. La regla del agente acepta conexiones al puerto TCP 8765 desde `192.168.3.254`. El botón de reinicio de MCR, Companion y el panel de Setup usan la misma rutina local.
+En Setup interactivo para una mesa, elige **Instalar / actualizar** u **Omitir** en **Antes de empezar** en modo Automático o en **Configuración** en modo Manual. Con `-Unattended`, Setup instala o actualiza el agente directamente. Si el agente ya tiene una ficha local y conserva la misma clave e IP del perfil, Setup actualiza el agente, comprueba su respuesta local y conserva el registro sin contactar a MCR. Si cambia la clave o la IP, actualiza primero la asignación en MCR. Con una invitación explícita, Setup vuelve a solicitar el alta.
+
+Setup y `Diagnosticar-MCR.bat` validan la vigencia, el nombre y la huella SHA-256 exacta del certificado presentado por `https://192.168.3.254` en las solicitudes de alta de Scarlett. La confianza se limita a esas solicitudes. Al renovar el certificado de MCR, actualiza la huella en `src/lib/ScarlettMcrHttp.ps1` y distribuye el paquete actualizado.
+
+Ejecuta `Diagnosticar-MCR.bat` desde el paquete extraído para verificar TLS. La prueba sin credenciales debe recibir HTTP `400`. Si instalaste el certificado de la versión piloto en **Equipo local**, revisa si otros clientes internos dependen de él y retira únicamente esa entrada de **Raíz** con `certlm.msc` una vez migrados. La huella que muestra Windows para identificar la entrada es `5B95F638AE8FFA80E781299A6DFEAE483E1ECE1D`.
+
+La regla del agente acepta conexiones al puerto TCP 8765 desde `192.168.3.254`. El botón de reinicio de MCR, Companion y el panel de Setup usan la misma rutina local.
 
 ## Pasos manuales en la BIOS
 
