@@ -37,6 +37,11 @@ const json = (data, status = 200) =>
   new Response(JSON.stringify(data), { status, headers: { 'content-type': 'application/json', 'cache-control': 'no-store' } });
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
+function removeRetiredTemperature(report) {
+  if (report.hardware) delete report.hardware.acpi_max_temperature_c;
+  return report;
+}
+
 // What Tech Inventory gets of a PC: who it is and its equipment, nothing about apps, users or commands.
 const inventoryView = (s) => ({
   id: s.id, key: s.key || null, label: s.label || null, type: s.type || null, game: s.game || null, hostname: s.hostname || null,
@@ -115,7 +120,7 @@ async function savePcReport(store, report) {
   for (let attempt = 0; attempt < 4; attempt++) {
     const previous = await store.getWithMetadata(key, { type: 'json' });
     const now = Math.max(Date.parse(report.received_at), Date.parse(previous?.data?.received_at) || 0);
-    const latest = now === Date.parse(report.received_at) ? report : previous.data;
+    const latest = removeRetiredTemperature(now === Date.parse(report.received_at) ? report : previous.data);
     const latestWithSamples = { ...latest, cpu_temperature_samples: [
       ...cpuSamples(previous?.data, now),
       ...cpuSamples(report, now),
@@ -165,7 +170,7 @@ export default async (req) => {
         if (!key || req.headers.get('x-kerma-key') !== key) { await wait(500); return json({ error: 'key' }, 401); }
         const text = await req.text();
         if (text.length > 200000) return json({ error: 'too big' }, 413);
-        const s = JSON.parse(text);
+        const s = removeRetiredTemperature(JSON.parse(text));
         const id = cleanId(s.key) || cleanId(s.hostname);
         if (!id) return json({ error: 'missing key / hostname' }, 400);
         s.id = id;
@@ -186,6 +191,7 @@ export default async (req) => {
         for (const b of cmds) pending[b.key.slice(4)] = await store.get(b.key, { type: 'json' });
         const now = Date.now();
         for (const p of pcs) {
+          removeRetiredTemperature(p);
           if (pending[p.id]) p.pending = pending[p.id];
           p.cpu_temperature_24h = cpuTemperatureSummary(cpuSamples(p, now));
           delete p.cpu_temperature_samples;
@@ -206,7 +212,7 @@ export default async (req) => {
       if (req.headers.get('x-inventory-key') !== key) { await wait(500); return json({ error: 'key' }, 401); }
       const { blobs } = await store.list({ prefix: 'pc/' });
       const pcs = (await Promise.all(blobs.map((b) => store.get(b.key, { type: 'json' })))).filter(Boolean);
-      return json({ now: new Date().toISOString(), pcs: pcs.map(inventoryView) });
+      return json({ now: new Date().toISOString(), pcs: pcs.map(removeRetiredTemperature).map(inventoryView) });
     }
     if (path === '/api/log') {
       const id = cleanId(url.searchParams.get('id'));

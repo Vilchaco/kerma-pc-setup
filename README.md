@@ -55,7 +55,7 @@ El panel muestra la última lectura de **CPU Package** en la tarjeta de la PC. E
 
 Al configurar el panel de estado en una PC de mesa, Setup instala **PawnIO 2.2.0** y **LibreHardwareMonitor v0.9.6** para .NET Framework. Usa las descargas oficiales con versiones y SHA-256 fijos, conserva un PawnIO compatible ya instalado y usa el instalador silencioso sin reiniciar por su cuenta. Si el instalador requiere reiniciar, Setup lo indica al final. La biblioteca queda en `C:\Program Files\Kerma-LibreHardwareMonitor-0.9.6` y la lee `Kerma - Status` como `SYSTEM`. BJ03 conserva compatibilidad con su carpeta piloto. Si el proveedor falla o el sensor no está disponible, la PC sigue reportando los demás datos. [PawnIO](https://github.com/namazso/PawnIO.Setup/releases/tag/2.2.0) · [LibreHardwareMonitor](https://github.com/LibreHardwareMonitor/LibreHardwareMonitor/releases/tag/v0.9.6)
 
-La regla térmica actual de Telegram usa la temperatura máxima **ACPI** del firmware. Algunas placas entregan un valor fijo y la zona puede corresponder a la placa o al chasis. Por defecto, la alerta requiere dos reportes altos, separados por al menos cinco minutos, con lecturas de 85 °C o más. Ajusta el umbral con `ALERT_ACPI_TEMP_C` en Netlify. La recuperación requiere una lectura válida al menos 5 °C por debajo del umbral.
+Telegram usa **CPU Package**. Por defecto, envía un aviso cuando dos reportes válidos, separados por al menos cinco minutos, alcanzan 85 °C o más. El umbral se configura con `ALERT_CPU_TEMP_C` en Netlify. La recuperación requiere una lectura válida al menos 5 °C por debajo del umbral.
 
 Para ver lo mismo en el propio PC, sin enviar nada y sin cambiar nada:
 

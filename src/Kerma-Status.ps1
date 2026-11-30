@@ -112,21 +112,6 @@ if ($null -eq $clock.offset_s) { [void]$Warnings.Add('No internet time server an
 $clock.service = [string](Get-Safe { (Get-Service -Name w32time).Status })
 
 # ------------------------------------------------------------- system
-# ACPI thermal zones can represent a board area or a derived reading.
-function Get-AcpiTemperatureC {
-    $zones = Get-Safe {
-        Get-CimInstance -Namespace 'root/wmi' -ClassName MSAcpi_ThermalZoneTemperature `
-            -Property CurrentTemperature -OperationTimeoutSec 3 -ErrorAction Stop
-    }
-    $maxCelsius = $null
-    foreach ($zone in $zones) {
-        $celsius = ($zone.CurrentTemperature / 10.0) - 273.15
-        if ($celsius -lt -40 -or $celsius -gt 150) { continue }
-        if ($null -eq $maxCelsius -or $celsius -gt $maxCelsius) { $maxCelsius = $celsius }
-    }
-    if ($null -ne $maxCelsius) { return [Math]::Round($maxCelsius, 1) }
-}
-
 function Get-CpuPackageTemperatureC {
     $programFiles = if ($env:ProgramW6432) { $env:ProgramW6432 } else { $env:ProgramFiles }
     if (-not $programFiles) { return }
@@ -176,7 +161,6 @@ $hardware = @{
     serial       = if ($bios) { [string]$bios.SerialNumber } else { $null }
     cpu          = if ($cpu) { ([string]$cpu.Name).Trim() } else { $null }
     ram_gb       = if ($cs) { [Math]::Round($cs.TotalPhysicalMemory / 1GB, 1) } else { $null }
-    acpi_max_temperature_c = Get-AcpiTemperatureC
     cpu_package_temperature_c = Get-CpuPackageTemperatureC
 }
 $diskInfo = if ($disk) { @{ free_gb = [Math]::Round($disk.FreeSpace / 1GB, 1); total_gb = [Math]::Round($disk.Size / 1GB, 1) } } else { $null }

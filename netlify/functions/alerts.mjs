@@ -8,7 +8,7 @@
 //   - el vigilante del PC reabrio una app (informativo)
 //   - un PC deja de reportar mas de 15 min
 //   - el reloj se desvia mas de 2 s
-//   - la temperatura maxima ACPI alcanza ALERT_ACPI_TEMP_C (85 C por defecto)
+//   - la temperatura del CPU alcanza ALERT_CPU_TEMP_C (85 C por defecto)
 //   - una app de una sola copia (OBS) abierta dos veces
 import { getStore } from '@netlify/blobs';
 import { notify } from '../shared/notify.mjs';
@@ -20,10 +20,10 @@ const OFFLINE_MIN = 15;
 const APP_MIN = 10;
 const BOOT_GRACE_MIN = 3;
 const CLOCK_S = 2;
-const configuredAcpiLimit = Number(process.env.ALERT_ACPI_TEMP_C);
-const ACPI_LIMIT_C = configuredAcpiLimit > 0 && configuredAcpiLimit <= 150 ? configuredAcpiLimit : 85;
-const ACPI_RECOVERY_C = ACPI_LIMIT_C - 5;
-const ACPI_WAIT_MIN = 5;
+const configuredCpuLimit = Number(process.env.ALERT_CPU_TEMP_C);
+const CPU_LIMIT_C = configuredCpuLimit > 0 && configuredCpuLimit <= 150 ? configuredCpuLimit : 85;
+const CPU_RECOVERY_C = CPU_LIMIT_C - 5;
+const CPU_WAIT_MIN = 5;
 const degrees = new Intl.NumberFormat('es-MX', { style: 'unit', unit: 'celsius', maximumFractionDigits: 1 });
 
 const esc = (s) => String(s ?? '').replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));
@@ -80,22 +80,22 @@ export default async (req) => {
   const pcs = (await Promise.all(blobs.map((b) => store.get(b.key, { type: 'json' })))).filter(Boolean);
   const msgs = [];
   const current = {};
-  const recoveredAcpi = new Map();
+  const recoveredCpu = new Map();
   const skip = ignored();
   for (const p of pcs) {
     if (skip.includes(String(p.id).toUpperCase())) continue;
     const probs = problems(p, now);
-    const temperature = p.hardware?.acpi_max_temperature_c;
-    const acpiKey = p.id + '|acpi-temperature';
+    const temperature = p.hardware?.cpu_package_temperature_c;
+    const cpuKey = p.id + '|cpu-temperature';
     if (!probs.off && Number.isFinite(temperature) && temperature >= -40 && temperature <= 150 &&
         now - new Date(p.received_at) <= OFFLINE_MIN * 60000) {
-      if (temperature >= ACPI_LIMIT_C || (state.open[acpiKey] && temperature > ACPI_RECOVERY_C)) {
-        probs['acpi-temperature'] = {
-          text: `🌡️ <b>${esc(p.label || p.id)}</b>: zona térmica ACPI a ${degrees.format(temperature)} (umbral ${degrees.format(ACPI_LIMIT_C)})`,
-          wait: ACPI_WAIT_MIN,
+      if (temperature >= CPU_LIMIT_C || (state.open[cpuKey] && temperature > CPU_RECOVERY_C)) {
+        probs['cpu-temperature'] = {
+          text: `🌡️ <b>${esc(p.label || p.id)}</b>: temperatura del CPU a ${degrees.format(temperature)} (umbral ${degrees.format(CPU_LIMIT_C)})`,
+          wait: CPU_WAIT_MIN,
         };
-      } else if (temperature <= ACPI_RECOVERY_C) {
-        recoveredAcpi.set(acpiKey, `✅ <b>${esc(p.label || p.id)}</b>: zona térmica ACPI a ${degrees.format(temperature)}`);
+      } else if (temperature <= CPU_RECOVERY_C) {
+        recoveredCpu.set(cpuKey, `✅ <b>${esc(p.label || p.id)}</b>: temperatura del CPU a ${degrees.format(temperature)}`);
       }
     }
     for (const [k, v] of Object.entries(probs)) {
@@ -103,7 +103,7 @@ export default async (req) => {
       current[key] = v;
       if (!state.seen[key]) state.seen[key] = now.toISOString();
       const waited = (now - new Date(state.seen[key])) / 60000;
-      const hasNewReading = k !== 'acpi-temperature' || new Date(p.received_at) > new Date(state.seen[key]);
+      const hasNewReading = k !== 'cpu-temperature' || new Date(p.received_at) > new Date(state.seen[key]);
       if (!state.open[key] && hasNewReading && waited >= (v.wait || 0)) {
         state.open[key] = { at: now.toISOString(), ok: v.ok };
         msgs.push(v.text + (v.wait ? ` (desde las ${hhmm(state.seen[key])})` : ''));
@@ -120,11 +120,11 @@ export default async (req) => {
   for (const key of Object.keys(state.seen)) if (!current[key]) delete state.seen[key];
   for (const [key, o] of Object.entries(state.open)) {
     if (current[key]) continue;
-    if (key.endsWith('|acpi-temperature')) {
-      if (!recoveredAcpi.has(key)) continue;
-      msgs.push(recoveredAcpi.get(key));
-    } else {
-      msgs.push(o.ok || `✅ ${esc(key)}: resuelto`);
+    if (key.endsWith('|cpu-temperature')) {
+      if (!recoveredCpu.has(key)) continue;
+      msgs.push(recoveredCpu.get(key));
+    } else if (o.ok) {
+      msgs.push(o.ok);
     }
     delete state.open[key];
   }
