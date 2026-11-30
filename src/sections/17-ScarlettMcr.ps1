@@ -136,6 +136,22 @@
                     default { L 'Check the MCR connection with Diagnosticar-MCR.bat and retry Setup.' 'Comprueba la conexión con Diagnosticar-MCR.bat y vuelve a ejecutar Setup.' }
                 }
                 $label = L 'Scarlett enrollment failed' 'Falló el alta de Scarlett'
+                if ($status -eq 403 -and -not $invite -and -not $script:Auto -and -not $Unattended) {
+                    Write-Warn "${label} ($status). $message"
+                    Write-Note ((L 'Setup key: {0} | Profile IP: {1}' 'Clave de Setup: {0} | IP del perfil: {1}') -f $pc.Key, $pc.Net.IP)
+                    Write-Host (L '  1. Retry enrollment after updating MCR' '  1. Reintentar el alta después de actualizar MCR')
+                    Write-Host (L '  2. Continue Setup with enrollment pending' '  2. Continuar Setup con el alta pendiente')
+                    if ((Read-MenuChoice (L '  Scarlett enrollment' '  Alta de Scarlett') 2) -eq 0) {
+                        $deadline = [datetime]::UtcNow.AddSeconds(90)
+                        $failures = 0
+                        $lastRetryStatus = $null
+                        $approvalShown = $false
+                        $result = $null
+                        continue
+                    }
+                    Add-Change (L 'Scarlett enrollment pending (403)' 'Alta de Scarlett pendiente (403)')
+                    return
+                }
                 throw "${label} ($status). $message"
             }
             $lastRetryStatus = $status
