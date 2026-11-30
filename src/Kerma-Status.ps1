@@ -204,6 +204,8 @@ foreach ($a in @(Get-Safe { Get-NetAdapter -Physical | Sort-Object -Property ifI
 }
 
 # ------------------------------------------------------------- apps (from pc.json)
+# apps que solo deben tener una copia abierta (se cuentan sus procesos)
+$SingleInstanceProcs = @('obs64')
 $apps = @()
 if ($cfg -and $cfg.apps) {
     foreach ($app in $cfg.apps) {
@@ -214,7 +216,14 @@ if ($cfg -and $cfg.apps) {
             if ($installed -and $app.check -match '\.exe$') { $version = Get-Safe { ([string](Get-Item -LiteralPath $app.check).VersionInfo.ProductVersion).Trim() } }
         }
         $running = $null
-        if ($app.process) { $running = [bool](Get-Safe { Get-Process -Name $app.process -ErrorAction SilentlyContinue }) }
+        $instances = $null
+        if ($app.process) {
+            $pl = @(Get-Safe { Get-Process -Name $app.process -ErrorAction SilentlyContinue } | Where-Object { $_ })
+            $running = $pl.Count -gt 0
+            # OBS va en un solo proceso: dos = abierto dos veces (audio doble). Otras apps
+            # (Electron...) usan varios procesos con el mismo nombre: ahi no se cuenta.
+            if ($SingleInstanceProcs -contains [string]$app.process) { $instances = $pl.Count }
+        }
         elseif ($installed -and $app.check -match '\.(bat|cmd|ps1|vbs)$') {
             # lanzador (.bat): no hay un proceso con su nombre. Se busca algo que corra
             # desde su carpeta o que lo nombre en la linea de comandos (Card Scanner)
@@ -225,7 +234,7 @@ if ($cfg -and $cfg.apps) {
             # encontrado = abierta; si no, no se sabe (puede lanzar algo de otra carpeta)
             if ($hit) { $running = $true }
         }
-        $apps += @{ name = [string]$app.name; installed = $installed; version = $version; running = $running; autostart = [bool]$app.autostart; path = [string]$app.check }
+        $apps += @{ name = [string]$app.name; installed = $installed; version = $version; running = $running; instances = $instances; autostart = [bool]$app.autostart; path = [string]$app.check }
     }
 }
 
@@ -281,6 +290,10 @@ $scarlett = $null
 if (Test-Path -LiteralPath $KsScript) {
     try { . $KsScript; $scarlett = Get-KsScarlettInfo } catch { $scarlett = $null }
 }
+# Ultimo arranque de la mesa: lo que decidio la pantalla "PREPARING THE TABLE" (startup.log)
+$startupLog = @()
+$sl = Get-Safe { Get-ChildItem -Path 'C:\KermaStartup\*\startup\startup.log' -ErrorAction Stop | Sort-Object LastWriteTime -Descending | Select-Object -First 1 }
+if ($sl) { $startupLog = @(Get-Safe { Get-Content -LiteralPath $sl.FullName -Tail 12 -ErrorAction Stop } | Where-Object { $_ } | ForEach-Object { [string]$_ }) }
 $focusrite = @(Get-Safe { Get-PnpDevice -PresentOnly -ErrorAction Stop | Where-Object { $_.InstanceId -like 'USB\VID_1235*' } | ForEach-Object { [string]$_.FriendlyName } } | Where-Object { $_ })
 $audio = @{ default_recording = $null; default_playback = $null }
 if (Get-Module -ListAvailable -Name AudioDeviceCmdlets) {
@@ -327,6 +340,7 @@ $status = [ordered]@{
     tasks          = $tasks
     focusrite      = $focusrite
     scarlett       = $scarlett
+    startup_log    = $startupLog
     audio          = $audio
     remote         = $remote
     last_command   = $lastCmd

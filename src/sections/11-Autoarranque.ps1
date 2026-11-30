@@ -230,6 +230,11 @@ function Invoke-AppAutostart($pc) {
             $focusApp = @{ Key = $k; Path = $path }
         } else {
         $lines = @('@echo off', "timeout /t $($app.Delay) /nobreak >nul")
+        if ($app.SingleInstance -and $path -match '\.exe$') {
+            # ya abierta (a mano, o la tarea lanzada otra vez): no se abre una segunda copia
+            $exe1 = Split-Path -Path $path -Leaf
+            $lines += "tasklist /fi `"imagename eq $exe1`" | find /i `"$exe1`" >nul && exit /b 0"
+        }
         $lines += "cd /d `"$(Split-Path -Path $path -Parent)`""
         if ($app.PreLaunch) { $lines += $app.PreLaunch }
         $lines += $start
