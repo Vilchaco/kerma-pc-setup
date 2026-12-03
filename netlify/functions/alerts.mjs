@@ -10,6 +10,8 @@
 //   - el reloj se desvia mas de 2 s
 //   - la temperatura del CPU alcanza ALERT_CPU_TEMP_C (85 C por defecto)
 //   - una app de una sola copia (OBS) abierta dos veces
+//   - audio de la mesa (setup 5.24+): Mic Dealer borrado, silenciado, sin escucha o sin filtro de ruido,
+//     y la Scarlett desconectada
 import { getStore } from '@netlify/blobs';
 import { notify } from '../shared/notify.mjs';
 
@@ -58,6 +60,26 @@ function problems(p, now) {
   for (const a of p.apps || []) {
     if (a.running === true && a.instances > 1) {
       out['dup:' + a.name] = { text: `🔴 <b>${esc(name)}</b>: <b>${esc(a.name)}</b> abierto ${a.instances} veces (audio doble): cierra una copia`, ok: `✅ <b>${esc(name)}</b>: ${esc(a.name)} vuelve a estar abierto una sola vez` };
+    }
+  }
+  // Audio de la mesa (setup 5.24+): solo fallos seguros, nunca "esta callado" (Fran, 3-dic:
+  // el silencio se ve en el panel hasta tener datos reales). Fuera de mantenimiento y con 5 min
+  // de espera (dos reportes seguidos), para no avisar mientras un tecnico toca OBS.
+  if (!maint && bootMin >= BOOT_GRACE_MIN) {
+    const o = p.obs;
+    const m = o && o.state === 'ok' ? o.mic : null;
+    if (o && o.state === 'ok' && m && m.exists === false) {
+      out['obs-mic'] = { text: `🎙️ <b>${esc(name)}</b>: en OBS no está la fuente <b>${esc(m.name || 'Mic Dealer')}</b> (la mesa no tiene micro)`, ok: `✅ <b>${esc(name)}</b>: la fuente del micro vuelve a estar en OBS`, wait: 5 };
+    } else if (m && m.exists) {
+      if (m.muted === true) out['obs-mute'] = { text: `🔇 <b>${esc(name)}</b>: <b>${esc(m.name)}</b> silenciado en OBS`, ok: `✅ <b>${esc(name)}</b>: ${esc(m.name)} ya no está silenciado`, wait: 5 };
+      if (m.monitor === 'OBS_MONITORING_TYPE_NONE') out['obs-monitor'] = { text: `🔈 <b>${esc(name)}</b>: a <b>${esc(m.name)}</b> le han quitado la escucha en OBS (no sale por la Scarlett)`, ok: `✅ <b>${esc(name)}</b>: ${esc(m.name)} vuelve a salir por la Scarlett`, wait: 5 };
+      if (Array.isArray(m.filters)) {
+        const dn = m.filters.filter((f) => f.kind === 'atkaudio_plugin_host');
+        if (!dn.some((f) => f.enabled)) out['obs-denoiser'] = { text: `🎚️ <b>${esc(name)}</b>: el filtro de ruido de <b>${esc(m.name)}</b> ${dn.length ? 'está apagado' : 'no está'} en OBS`, ok: `✅ <b>${esc(name)}</b>: filtro de ruido otra vez encendido`, wait: 5 };
+      }
+    }
+    if (p.expect && p.expect.scarlett && Array.isArray(p.focusrite) && p.focusrite.length === 0) {
+      out.scarlett = { text: `🎚️ <b>${esc(name)}</b>: la Scarlett no está conectada (Windows no la ve)`, ok: `✅ <b>${esc(name)}</b>: Scarlett conectada otra vez`, wait: 5 };
     }
   }
   const off = p.clock && p.clock.offset_s;

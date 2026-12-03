@@ -2,6 +2,14 @@
 
 Todas las versiones de Kerma PC Setup, de la más reciente a la más antigua. El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y la numeración sigue el [versionado semántico](https://semver.org/lang/es/).
 
+## [5.24.0] - 2026-12-03 - Montaje de cada PC, audio de OBS en el panel y copias de configuración
+
+### Añadido
+- **Montaje en el panel.** Cada PC dice qué debe tener según su perfil y el panel lo compara con lo que tiene: apps instaladas, incluidas la Dealer App y el Card Scanner aunque el setup aún no tenga su ruta; tareas de arranque; Scarlett conectada; red por cable; micro de OBS; HDMI Mirror configurado; última copia y versión del setup. Pestaña nueva **Montaje y copias** en el detalle del PC. Lo que falta sale también en sus avisos.
+- **Micro de la mesa en OBS.** Cada 5 minutos el PC pregunta a OBS (WebSocket, solo lectura) por «Mic Dealer»: si existe, si está silenciado, si tiene la escucha que lo saca por la Scarlett, sus filtros y su nivel durante 3 segundos. El panel lo enseña en el Resumen.
+- **Avisos de Telegram del audio**, solo de fallos seguros y tras dos reportes seguidos: «Mic Dealer» borrado o silenciado, sin escucha, filtro de ruido apagado o quitado, y Scarlett desconectada. No avisan en modo mantenimiento. Que el micro esté callado no avisa todavía: primero se mirarán los niveles reales.
+- **Copias de configuración.** Una vez por hora el PC mira si cambió la configuración de OBS (escenas, perfil, filtros, contraseña del WebSocket), los perfiles de Stream Deck, el HDMI Mirror o las tareas de arranque. Si cambió, sube un zip al panel. Se guarda una copia por día durante 30 días, descargable desde el panel, y cada noche un Apps Script la copia a la carpeta «PC Backups» del Drive de Kerma (`drive/CopiasDrive.gs`). La copia nunca incluye la clave del panel, la de Kerma Remote ni nada de RustDesk.
+
 ## [5.23.1] - 2026-12-03 - Reinicio de la Scarlett Solo 4th Gen
 
 ### Arreglado

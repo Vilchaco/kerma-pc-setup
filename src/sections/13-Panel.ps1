@@ -18,10 +18,11 @@ function Get-StatusConfig($pc) {
     foreach ($k in @($pc.Apps)) {
         $a = $Apps[$k]
         $path = if ($saved[$k]) { $saved[$k] } elseif ($a.Path) { [Environment]::ExpandEnvironmentVariables([string]$a.Path) } else { '' }
-        if (-not $path) { continue }
         $proc = if ($path -match '\.exe$') { [IO.Path]::GetFileNameWithoutExtension($path) } else { '' }
         $task = if ($a.SelfStarts) { '' } else { "$hostName - $($a.Name) Startup" }
         if ($list.Contains($k)) { $list[$k].autostart = $true; $list[$k].task = $task; continue }
+        # sin ruta (Card Scanner o Dealer App sin instalar): se manda igual, para que el
+        # panel sepa que esta mesa la necesita y la marque como que falta
         $list[$k] = @{ name = $a.Name; check = $path; process = $proc; autostart = $true; task = $task }
     }
     # Kerma Remote: un .ps1, el panel lo ve abierto si corre desde su carpeta
@@ -29,9 +30,20 @@ function Get-StatusConfig($pc) {
     if ($Prof.Remote -and $rc -and $rc.Count) {
         $list['KermaRemote'] = @{ name = 'Kerma Remote'; check = 'C:\ProgramData\Kerma\remote\KermaRemote.ps1'; process = ''; autostart = $true; task = 'Kerma - Remote' }
     }
+    # Lo que debe tener el PC segun su perfil (el panel lo compara con lo que hay: "Montaje")
+    $progs = @(Get-ProgramList $pc)
+    $isTable = ($pc.Profile -eq 'Table')
+    $expect = [ordered]@{
+        scarlett = $isTable
+        ethernet = ($isTable -and $pc.Adapter -ne 'Wi-Fi')
+        obs      = ($progs -contains 'OBS' -and [bool]$Prof.ProgramSettings)
+        hdmi     = ($progs -contains 'HdmiMirror' -and @($pc.Without) -notcontains 'HdmiMirror')
+    }
     return [ordered]@{
         key = $pc.Key; label = $pc.Label; type = $pc.Type; group = $pc.Group; game = $pc.Game; profile = $pc.Profile
         script_version = $ScriptVersion; apps = @($list.Values)
+        # el recolector corre como SYSTEM: la carpeta del usuario de la mesa (OBS, Stream Deck)
+        profile_dir = $env:USERPROFILE; expect = $expect
     }
 }
 

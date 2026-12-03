@@ -221,7 +221,7 @@ if ($cfg -and $cfg.apps) {
             # encontrado = abierta; si no, no se sabe (puede lanzar algo de otra carpeta)
             if ($hit) { $running = $true }
         }
-        $apps += @{ name = [string]$app.name; installed = $installed; version = $version; running = $running; instances = $instances; autostart = [bool]$app.autostart; path = [string]$app.check }
+        $apps += @{ name = [string]$app.name; installed = $installed; version = $version; running = $running; instances = $instances; autostart = [bool]$app.autostart; path = [string]$app.check; task = [string]$app.task }
     }
 }
 
@@ -304,6 +304,247 @@ if ($rsvc) {
     }
 }
 
+# ------------------------------------------------------------- user profile
+# This runs as SYSTEM: OBS, Stream Deck... live in the profile of the table user
+# (on BJ04 that is C:\Users\Usuario although the account is kg-tbl-bj-04).
+function Get-UserProfileDir {
+    if ($user) {
+        $p = Get-Safe {
+            $sid = (New-Object Security.Principal.NTAccount($user)).Translate([Security.Principal.SecurityIdentifier]).Value
+            [Environment]::ExpandEnvironmentVariables([string](Get-ItemProperty -LiteralPath "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList\$sid" -ErrorAction Stop).ProfileImagePath)
+        }
+        if ($p -and (Test-Path -LiteralPath $p)) { return [string]$p }
+    }
+    if ($cfg -and $cfg.profile_dir -and (Test-Path -LiteralPath ([string]$cfg.profile_dir))) { return [string]$cfg.profile_dir }
+    return $null
+}
+$ProfileDir = Get-UserProfileDir
+$ObsDir = if ($ProfileDir) { Join-Path $ProfileDir 'AppData\Roaming\obs-studio' } else { $null }
+
+# ------------------------------------------------------------- OBS audio (obs-websocket 5, read only)
+# Asks OBS for the table microphone ("Mic Dealer"): does it exist, is it muted, is it
+# monitored (that is what goes out through the Scarlett), its filters, and its level for
+# a few seconds. Never changes anything. Any failure = "unknown", never a problem: the
+# report must always go out. Hard limit of 8 s for the whole thing.
+function Get-ObsAudio([string]$obsDir, [string]$mic = 'Mic Dealer', [int]$sampleMs = 3000) {
+    $r = [ordered]@{ state = 'unknown'; version = $null; mic = $null; error = $null }
+    if (-not $obsDir) { $r.state = 'no_profile'; return $r }
+    $wsFile = Join-Path $obsDir 'plugin_config\obs-websocket\config.json'
+    $wsCfg = if (Test-Path -LiteralPath $wsFile) { Get-Safe { Get-Content -LiteralPath $wsFile -Raw | ConvertFrom-Json } } else { $null }
+    if (-not $wsCfg) { $r.state = 'no_config'; return $r }
+    if ($wsCfg.server_enabled -ne $true) { $r.state = 'disabled'; return $r }
+    if (-not (Get-Process -Name 'obs64' -ErrorAction SilentlyContinue)) { $r.state = 'closed'; return $r }
+    $port = if ([int]$wsCfg.server_port -gt 0) { [int]$wsCfg.server_port } else { 4455 }
+    $ws = $null
+    $cts = New-Object System.Threading.CancellationTokenSource 8000
+    try {
+        $ws = New-Object System.Net.WebSockets.ClientWebSocket
+        $ws.ConnectAsync([uri]"ws://127.0.0.1:$port", $cts.Token).GetAwaiter().GetResult()
+        $buf = New-Object byte[] 65536
+        $recv = {
+            $ms = New-Object IO.MemoryStream
+            do {
+                $res = $ws.ReceiveAsync([ArraySegment[byte]]::new($buf), $cts.Token).GetAwaiter().GetResult()
+                if ($res.MessageType -eq [System.Net.WebSockets.WebSocketMessageType]::Close) { throw 'OBS closed the connection' }
+                $ms.Write($buf, 0, $res.Count)
+            } until ($res.EndOfMessage)
+            [Text.Encoding]::UTF8.GetString($ms.ToArray()) | ConvertFrom-Json
+        }
+        $send = {
+            param($obj)
+            $bytes = [Text.Encoding]::UTF8.GetBytes(($obj | ConvertTo-Json -Depth 6 -Compress))
+            $ws.SendAsync([ArraySegment[byte]]::new($bytes), [System.Net.WebSockets.WebSocketMessageType]::Text, $true, $cts.Token).GetAwaiter().GetResult()
+        }
+        $hello = & $recv
+        if ([int]$hello.op -ne 0) { throw 'no Hello from OBS' }
+        $r.version = [string]$hello.d.obsWebSocketVersion
+        # InputVolumeMeters (1 << 16) is not in "All": it has to be asked for by itself
+        $identify = [ordered]@{ rpcVersion = 1; eventSubscriptions = 65536 }
+        if ($hello.d.authentication) {
+            $pass = [string]$wsCfg.server_password
+            $sha = [Security.Cryptography.SHA256]::Create()
+            $secret = [Convert]::ToBase64String($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($pass + [string]$hello.d.authentication.salt)))
+            $identify.authentication = [Convert]::ToBase64String($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($secret + [string]$hello.d.authentication.challenge)))
+        }
+        & $send @{ op = 1; d = $identify }
+        $ident = & $recv
+        if ([int]$ident.op -ne 2) { throw 'OBS did not accept the connection (password?)' }
+        $reqs = [ordered]@{
+            mute    = @{ requestType = 'GetInputMute';             requestData = @{ inputName = $mic } }
+            monitor = @{ requestType = 'GetInputAudioMonitorType'; requestData = @{ inputName = $mic } }
+            volume  = @{ requestType = 'GetInputVolume';           requestData = @{ inputName = $mic } }
+            filters = @{ requestType = 'GetSourceFilterList';      requestData = @{ sourceName = $mic } }
+        }
+        foreach ($k in $reqs.Keys) { & $send @{ op = 6; d = @{ requestType = $reqs[$k].requestType; requestId = $k; requestData = $reqs[$k].requestData } } }
+        $answers = @{}
+        $peak = $null; $magSum = 0.0; $magN = 0
+        $until = (Get-Date).AddMilliseconds($sampleMs)
+        while ($answers.Count -lt $reqs.Count -or (Get-Date) -lt $until) {
+            # with no audio inputs OBS sends no meters: once the answers are in, the 8 s
+            # limit ending the wait is not an error
+            try { $m = & $recv } catch { if ($answers.Count -ge $reqs.Count) { break } else { throw } }
+            if ([int]$m.op -eq 7) { $answers[[string]$m.d.requestId] = $m.d; continue }
+            if ([int]$m.op -eq 5 -and $m.d.eventType -eq 'InputVolumeMeters') {
+                foreach ($in in @($m.d.eventData.inputs)) {
+                    if ([string]$in.inputName -ne $mic) { continue }
+                    foreach ($ch in @($in.inputLevelsMul)) {
+                        $ch = @($ch)
+                        if ($ch.Count -lt 2) { continue }
+                        $mag = [double]$ch[0]; $pk = [double]$ch[1]
+                        if ($null -eq $peak -or $pk -gt $peak) { $peak = $pk }
+                        $magSum += $mag; $magN++
+                    }
+                }
+            }
+        }
+        $dB = { param($x) if ($null -eq $x) { $null } elseif ($x -le 0.000001) { -120 } else { [Math]::Round(20 * [Math]::Log10($x), 1) } }
+        $ok = { param($k) $answers[$k] -and $answers[$k].requestStatus.result -eq $true }
+        $micInfo = [ordered]@{ name = $mic; exists = [bool](& $ok 'mute') }
+        if ($micInfo.exists) {
+            $micInfo.muted = [bool]$answers['mute'].responseData.inputMuted
+            if (& $ok 'monitor') { $micInfo.monitor = [string]$answers['monitor'].responseData.monitorType }
+            if (& $ok 'volume') { $micInfo.volume_db = [Math]::Round([double]$answers['volume'].responseData.inputVolumeDb, 1) }
+            if (& $ok 'filters') {
+                $micInfo.filters = @(@($answers['filters'].responseData.filters) | Where-Object { $_ } | ForEach-Object {
+                    @{ name = [string]$_.filterName; kind = [string]$_.filterKind; enabled = [bool]$_.filterEnabled } })
+            }
+            $micInfo.peak_db = & $dB $peak
+            $micInfo.level_db = if ($magN) { & $dB ($magSum / $magN) } else { $null }
+            $micInfo.sampled_s = [Math]::Round($sampleMs / 1000, 1)
+        }
+        $r.mic = $micInfo
+        $r.state = 'ok'
+    } catch {
+        $r.state = 'error'
+        $e = $_.Exception
+        while ($e.InnerException) { $e = $e.InnerException }
+        $r.error = [string]$e.Message
+    } finally {
+        if ($ws) { try { $ws.Abort(); $ws.Dispose() } catch { } }
+        $cts.Dispose()
+    }
+    return $r
+}
+$obs = $null
+if ($cfg -and $cfg.expect -and $cfg.expect.obs) {
+    # while the setup runs (it closes OBS) or OBS is still starting, do not ask
+    # (the review of the setup, -Print, does ask: it is read only)
+    if ($setupRunning -and -not $Print) { $obs = [ordered]@{ state = 'setup_running' } }
+    elseif ($bootMin -lt 3) { $obs = [ordered]@{ state = 'booting' } }
+    else { $obs = try { Get-ObsAudio $ObsDir } catch { [ordered]@{ state = 'error'; error = [string]$_.Exception.Message } } }
+}
+
+# ------------------------------------------------------------- HDMI Mirror config
+$hdmiConfig = $null
+if ($cfg -and $cfg.expect -and $cfg.expect.hdmi) {
+    $hf = 'C:\Kerma\HdmiMirror\hdmimirror.config.json'
+    $hj = if (Test-Path -LiteralPath $hf) { Get-Safe { Get-Content -LiteralPath $hf -Raw | ConvertFrom-Json } } else { $null }
+    $hdmiConfig = @{ exists = [bool](Test-Path -LiteralPath $hf); mirror_on_open = [bool]($hj -and $hj.IniciarAlAbrir -eq $true) }
+}
+
+# ------------------------------------------------------------- config backup
+# Once an hour it checks whether the settings of OBS, Stream Deck, HDMI Mirror and the
+# startup tasks changed; if so, it sends a zip to the panel (one copy per day is kept
+# there and in Kerma's Drive). ONLY the files listed here: never status.key, the Kerma
+# Remote key, RustDesk or anything else of C:\ProgramData\Kerma.
+$BackupState = Join-Path $Here 'backup.json'
+$BackupMaxBytes = 5MB
+function Get-BackupFiles([string]$profileDir) {
+    $out = New-Object System.Collections.ArrayList
+    function Add-Tree([string]$root, [string]$zipRoot, [string[]]$include, [string[]]$skipDirs) {
+        if (-not $root -or -not (Test-Path -LiteralPath $root)) { return }
+        foreach ($f in @(Get-ChildItem -LiteralPath $root -Recurse -File -Force -ErrorAction SilentlyContinue)) {
+            $rel = $f.FullName.Substring($root.Length).TrimStart('\')
+            if ($skipDirs | Where-Object { $rel -like "$_\*" }) { continue }
+            if ($include -and -not ($include | Where-Object { $f.Name -like $_ })) { continue }
+            if ($f.Name -like '*.bak*' -or $f.Name -like '*.log') { continue }
+            [void]$out.Add(@{ Path = $f.FullName; Zip = ($zipRoot + '/' + ($rel -replace '\\', '/')) })
+        }
+    }
+    function Add-One([string]$path, [string]$zip) {
+        if ($path -and (Test-Path -LiteralPath $path -PathType Leaf)) { [void]$out.Add(@{ Path = $path; Zip = $zip }) }
+    }
+    if ($profileDir) {
+        $o = Join-Path $profileDir 'AppData\Roaming\obs-studio'
+        Add-Tree (Join-Path $o 'basic') 'obs-studio/basic' @('*.json', '*.ini') @()
+        Add-Tree (Join-Path $o 'themes') 'obs-studio/themes' @() @()
+        Add-One (Join-Path $o 'user.ini') 'obs-studio/user.ini'
+        Add-One (Join-Path $o 'global.ini') 'obs-studio/global.ini'
+        Add-One (Join-Path $o 'plugin_config\obs-websocket\config.json') 'obs-studio/plugin_config/obs-websocket/config.json'
+        Add-Tree (Join-Path $profileDir 'AppData\Roaming\Elgato\StreamDeck\ProfilesV3') 'streamdeck/ProfilesV3' @() @()
+    }
+    Add-One 'C:\Kerma\HdmiMirror\hdmimirror.config.json' 'hdmi-mirror/hdmimirror.config.json'
+    Add-Tree 'C:\KermaStartup' 'KermaStartup' @('*.bat', '*.cmd', '*.ps1', '*.vbs', '*.json') @()
+    Add-One (Join-Path $Here 'pc.json') 'kerma/pc.json'
+    Add-One 'C:\KermaSetup\app-paths.json' 'kerma/app-paths.json'
+    return @($out | Sort-Object { $_.Zip })
+}
+function Read-Shared([string]$path) {
+    # OBS / Stream Deck may have the file open: read it without locking them out
+    $fs = [IO.File]::Open($path, [IO.FileMode]::Open, [IO.FileAccess]::Read, ([IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete))
+    try { $ms = New-Object IO.MemoryStream; $fs.CopyTo($ms); return $ms.ToArray() } finally { $fs.Dispose() }
+}
+function Invoke-ConfigBackup([string]$profileDir, [bool]$force) {
+    $st = if (Test-Path -LiteralPath $BackupState) { Get-Safe { Get-Content -LiteralPath $BackupState -Raw | ConvertFrom-Json } } else { $null }
+    if (-not $st) { $st = [pscustomobject]@{ hash = $null; sent_at = $null; checked_at = $null; size = $null; files = $null; error = $null } }
+    $now = (Get-Date).ToUniversalTime()
+    if (-not $force -and $st.checked_at -and ($now - [datetime]$st.checked_at).TotalMinutes -lt 60) { return $st }
+    $st.checked_at = $now.ToString('o')
+    try {
+        $entries = New-Object System.Collections.ArrayList
+        foreach ($f in (Get-BackupFiles $profileDir)) {
+            $bytes = Get-Safe { Read-Shared $f.Path }
+            if ($null -ne $bytes) { [void]$entries.Add(@{ Zip = $f.Zip; Bytes = $bytes }) }
+        }
+        # scheduled tasks of the setup, as XML (Register-ScheduledTask -Xml restores them)
+        foreach ($t in @(Get-Safe { Get-ScheduledTask | Where-Object { $_.TaskName -like 'Kerma - *' -or $_.TaskName -like '* Startup' } })) {
+            if (-not $t) { continue }
+            $xml = Get-Safe { Export-ScheduledTask -TaskName $t.TaskName -TaskPath $t.TaskPath }
+            if ($xml) { [void]$entries.Add(@{ Zip = 'tasks/' + ($t.TaskName -replace '[\\/:*?"<>|]', '_') + '.xml'; Bytes = [Text.Encoding]::UTF8.GetBytes([string]$xml) }) }
+        }
+        $sha = [Security.Cryptography.SHA256]::Create()
+        $sb = New-Object Text.StringBuilder
+        foreach ($e in $entries) { [void]$sb.Append($e.Zip).Append(':').Append([BitConverter]::ToString($sha.ComputeHash([byte[]]$e.Bytes))).Append("`n") }
+        $hash = ([BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($sb.ToString()))) -replace '-', '').ToLower()
+        $st.files = $entries.Count
+        if ($hash -eq $st.hash -and $st.sent_at -and -not $st.error) { return $st }
+        Add-Type -AssemblyName System.IO.Compression
+        $zms = New-Object IO.MemoryStream
+        $zip = New-Object IO.Compression.ZipArchive($zms, [IO.Compression.ZipArchiveMode]::Create, $true)
+        try {
+            $manifest = [ordered]@{ key = if ($cfg) { [string]$cfg.key } else { $null }; hostname = $env:COMPUTERNAME; at = $now.ToString('o')
+                script_version = if ($cfg) { [string]$cfg.script_version } else { $null }; profile_dir = $profileDir; hash = $hash
+                files = @($entries | ForEach-Object { $_.Zip }) }
+            $all = @($entries) + @(@{ Zip = 'manifest.json'; Bytes = [Text.Encoding]::UTF8.GetBytes(($manifest | ConvertTo-Json -Depth 4)) })
+            foreach ($e in $all) {
+                $ze = $zip.CreateEntry([string]$e.Zip, [IO.Compression.CompressionLevel]::Optimal)
+                $s = $ze.Open(); try { $s.Write([byte[]]$e.Bytes, 0, $e.Bytes.Length) } finally { $s.Dispose() }
+            }
+        } finally { $zip.Dispose() }
+        $body = $zms.ToArray()
+        $st.size = $body.Length
+        if ($body.Length -gt $BackupMaxBytes) { throw ('the copy is {0:N1} MB, more than the {1} MB the panel accepts' -f ($body.Length / 1MB), ($BackupMaxBytes / 1MB)) }
+        $keyFile = Join-Path $Here 'status.key'
+        if (-not (Test-Path -LiteralPath $keyFile)) { throw 'this PC is not registered in the panel' }
+        $id = if ($cfg -and $cfg.key) { [string]$cfg.key } else { $env:COMPUTERNAME }
+        $url = ($PanelUrl -replace '/api/status$', '/api/backup') + '?id=' + [uri]::EscapeDataString($id)
+        Invoke-RestMethod -Uri $url -Method Post -Headers @{ 'x-kerma-key' = (Get-Content -LiteralPath $keyFile -Raw).Trim(); 'x-backup-sha' = $hash } -Body $body -ContentType 'application/zip' -TimeoutSec 60 -UseBasicParsing | Out-Null
+        $st.hash = $hash; $st.sent_at = $now.ToString('o'); $st.error = $null
+    } catch {
+        $st.error = [string]$_.Exception.Message
+    }
+    Get-Safe { $st | ConvertTo-Json -Compress | Set-Content -LiteralPath $BackupState -Encoding UTF8 } | Out-Null
+    return $st
+}
+$backup = $null
+if ($cfg -and -not $NoSend -and -not $setupRunning -and $bootMin -ge 10) {
+    $b = try { Invoke-ConfigBackup $ProfileDir $false } catch { [pscustomobject]@{ error = [string]$_.Exception.Message } }
+    $backup = @{ sent_at = $b.sent_at; checked_at = $b.checked_at; size = $b.size; files = $b.files; error = $b.error; hash = if ($b.hash) { ([string]$b.hash).Substring(0, 12) } else { $null } }
+} elseif (Test-Path -LiteralPath $BackupState) {
+    $b = Get-Safe { Get-Content -LiteralPath $BackupState -Raw | ConvertFrom-Json }
+    if ($b) { $backup = @{ sent_at = $b.sent_at; checked_at = $b.checked_at; size = $b.size; files = $b.files; error = $b.error; hash = if ($b.hash) { ([string]$b.hash).Substring(0, 12) } else { $null } } }
+}
+
 # ------------------------------------------------------------- report
 $lastFile = Join-Path $Here 'last_command.json'
 $lastCmd = if (Test-Path -LiteralPath $lastFile) { Get-Safe { Get-Content -LiteralPath $lastFile -Raw | ConvertFrom-Json } } else { $null }
@@ -329,6 +570,10 @@ $status = [ordered]@{
     scarlett       = $scarlett
     startup_log    = $startupLog
     audio          = $audio
+    expect         = if ($cfg -and $cfg.expect) { $cfg.expect } else { $null }
+    obs            = $obs
+    hdmi_config    = $hdmiConfig
+    backup         = $backup
     remote         = $remote
     last_command   = $lastCmd
     watchdog       = $watchEvents
@@ -372,6 +617,15 @@ if ($Print) {
     Show 'Focusrite' $(if ($focusrite.Count) { $focusrite -join ', ' } else { T 'not connected' 'no conectada' })
     if ($audio.default_recording) { Show (T 'Microphone' 'Micro') $audio.default_recording }
     if ($audio.default_playback) { Show (T 'Speakers' 'Salida') $audio.default_playback }
+    if ($obs) {
+        $mi = $obs.mic
+        $txt = if ($obs.state -ne 'ok') { "$($obs.state) $($obs.error)" }
+            elseif (-not $mi -or -not $mi.exists) { T "no '$($mi.name)' source" "no hay fuente '$($mi.name)'" }
+            else { '{0}, {1}, peak {2} dB, filters: {3}' -f $(if ($mi.muted) { T 'MUTED' 'SILENCIADO' } else { 'on' }), $mi.monitor, $mi.peak_db, ((@($mi.filters) | ForEach-Object { $_.name + $(if ($_.enabled) { '' } else { ' (off)' }) }) -join ', ') }
+        $col = if ($obs.state -eq 'ok' -and $mi.exists -and -not $mi.muted -and $mi.monitor -ne 'OBS_MONITORING_TYPE_NONE') { 'Green' } else { 'Yellow' }
+        Show 'OBS Mic Dealer' $txt $col
+    }
+    if ($backup) { Show (T 'Config backup' 'Copia config') $(if ($backup.error) { "ERROR: $($backup.error)" } elseif ($backup.sent_at) { "$($backup.sent_at) ($($backup.files) files, $($backup.size) bytes)" } else { T 'not yet' 'todavia no' }) $(if ($backup.error) { 'Yellow' } else { 'Gray' }) }
     if ($remote) { Show 'RustDesk' "service $($remote.rustdesk_service) ($($remote.rustdesk_start)), port $($remote.port) $(if ($remote.listening) { 'listening' } else { 'NOT listening' })" $(if ($remote.listening) { 'Green' } else { 'Yellow' }) }
     foreach ($w in $Warnings) { Write-Host "  [WARN] $w" -ForegroundColor Yellow }
     Write-Host ''

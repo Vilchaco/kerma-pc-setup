@@ -29,7 +29,49 @@ import { notify } from '../shared/notify.mjs';
 import { AuthError, readSession, verifyGoogleToken, makeCookie, clearCookie, googleClientId, domain } from '../shared/auth.mjs';
 
 export const config = { path: ['/api/status', '/api/register', '/api/log', '/api/command', '/api/remote-key', '/api/alerts-test', '/api/inventory',
-  '/api/config', '/api/login', '/api/logout', '/api/me'] };
+  '/api/config', '/api/login', '/api/logout', '/api/me', '/api/backup', '/api/backup-feed'] };
+
+// ---- copias de configuracion de los PCs (OBS, Stream Deck, HDMI Mirror, tareas de arranque)
+//   POST /api/backup?id=KEY        (x-kerma-key) -> zip del PC (Kerma-Status.ps1, solo si cambio, como mucho 1/h)
+//   GET  /api/backup?id=KEY        (people)      -> { backups: [{ day, at, size, sha, files }] } mas reciente primero
+//   GET  /api/backup?id=KEY&day=D  (people)      -> el zip
+//   GET  /api/backup-feed          (x-backup-key)-> { backups: [{ id, day, at, size, sha }] } de todos los PCs
+//   GET  /api/backup-feed?id=&day= (x-backup-key)-> el zip (lo baja el Apps Script que las copia al Drive de Kerma)
+// Una copia por PC y dia (hora de Monterrey; la ultima del dia gana), BACKUP_DAYS dias. Blobs bk/<ID>/<dia>
+// e indice bk-index. BACKUP_KEY (env) solo lee copias: no vale para nada mas.
+const BACKUP_DAYS = 30;
+const BACKUP_MAX = 5.5 * 1024 * 1024;
+const mtyDay = (d) => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Monterrey', year: 'numeric', month: '2-digit', day: '2-digit' }).format(d);
+const cleanDay = (v) => (/^\d{4}-\d{2}-\d{2}$/.test(String(v || '')) ? String(v) : '');
+
+async function saveBackup(store, id, bytes, sha) {
+  const now = new Date();
+  const day = mtyDay(now);
+  const entry = { day, at: now.toISOString(), size: bytes.byteLength, sha: String(sha || '').replace(/[^0-9a-f]/gi, '').slice(0, 64) };
+  await store.set(`bk/${id}/${day}`, bytes);
+  for (let attempt = 0; attempt < 5; attempt++) {
+    const prev = await store.getWithMetadata('bk-index', { type: 'json' });
+    const index = (prev && prev.data) || {};
+    const list = (index[id] || []).filter((b) => b.day !== day);
+    list.push(entry);
+    list.sort((a, b) => (a.day < b.day ? 1 : -1));
+    const drop = list.splice(BACKUP_DAYS);
+    index[id] = list;
+    const cond = prev ? { onlyIfMatch: prev.etag } : { onlyIfNew: true };
+    if ((await store.setJSON('bk-index', index, cond)).modified) {
+      for (const d of drop) await store.delete(`bk/${id}/${d.day}`);
+      return entry;
+    }
+  }
+  throw new Error('backup-index-conflict');
+}
+
+async function sendBackup(store, id, day) {
+  const bytes = await store.get(`bk/${id}/${day}`, { type: 'arrayBuffer' });
+  if (!bytes) return json({ error: 'not found' }, 404);
+  return new Response(bytes, { headers: { 'content-type': 'application/zip', 'cache-control': 'no-store',
+    'content-disposition': `attachment; filename="${id}_${day}.zip"` } });
+}
 
 const ACTIONS = ['timesync', 'watch_pause', 'watch_resume', 'scarlett_reset'];
 
@@ -243,6 +285,39 @@ export default async (req) => {
         const logs = blobs.map((b) => ({ at: b.key.slice(prefix.length) })).sort((a, b) => (a.at < b.at ? 1 : -1));
         return json({ logs });
       }
+    }
+    if (path === '/api/backup') {
+      const id = cleanId(url.searchParams.get('id'));
+      if (!id) return json({ error: 'id' }, 400);
+      if (req.method === 'POST') {
+        const key = process.env.STATUS_WRITE_KEY;
+        if (!key || req.headers.get('x-kerma-key') !== key) { await wait(500); return json({ error: 'key' }, 401); }
+        const bytes = await req.arrayBuffer();
+        if (!bytes.byteLength) return json({ error: 'empty' }, 400);
+        if (bytes.byteLength > BACKUP_MAX) return json({ error: 'too big' }, 413);
+        const head = new Uint8Array(bytes, 0, 2);
+        if (head[0] !== 0x50 || head[1] !== 0x4b) return json({ error: 'not a zip' }, 400);
+        const entry = await saveBackup(store, id, bytes, req.headers.get('x-backup-sha'));
+        return json({ ok: true, ...entry });
+      }
+      if (req.method === 'GET') {
+        const bad = await checkAccess(req, store); if (bad) return bad;
+        const day = cleanDay(url.searchParams.get('day'));
+        if (day) return sendBackup(store, id, day);
+        const index = (await store.get('bk-index', { type: 'json' })) || {};
+        return json({ backups: index[id] || [] });
+      }
+    }
+    if (path === '/api/backup-feed' && req.method === 'GET') {
+      const key = process.env.BACKUP_KEY;
+      if (!key) return json({ error: 'not-configured', msg: 'BACKUP_KEY is missing in Netlify' }, 503);
+      if (req.headers.get('x-backup-key') !== key) { await wait(500); return json({ error: 'key' }, 401); }
+      const id = cleanId(url.searchParams.get('id'));
+      const day = cleanDay(url.searchParams.get('day'));
+      if (id && day) return sendBackup(store, id, day);
+      const index = (await store.get('bk-index', { type: 'json' })) || {};
+      const backups = Object.entries(index).flatMap(([pc, list]) => list.map((b) => ({ id: pc, ...b })));
+      return json({ now: new Date().toISOString(), backups });
     }
     if (path === '/api/alerts-test' && req.method === 'POST') {
       const bad = await checkAccess(req, store); if (bad) return bad;

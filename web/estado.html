@@ -212,7 +212,7 @@ const H_DOT = { ok: 'bg-ok', warn: 'bg-warn', bad: 'bg-bad', off: 'bg-off' };
 const DEVICE_NIC = /Blackmagic|ATEM|Virtual|Hyper-V|VMware|VirtualBox|TAP-|Bluetooth/i;
 
 let data = null, filter = 'all', query = '', drawer = null; // drawer = { id, tab }
-const logCache = {};
+const logCache = {}, backupCache = {};
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const groupOf = (p) => GROUP_NAME[p.group] || p.group || TYPE_NAME[p.type] || p.type || 'Otros';
@@ -281,6 +281,76 @@ const mainIp = (p) => {
   return n ? n.ip : '';
 };
 
+// ------------------------------------------------------------ montaje (setup 5.24+: el PC manda lo que debe tener, "expect")
+function cmpVer(a, b) {
+  const x = String(a || '0').split('.').map(Number), y = String(b || '0').split('.').map(Number);
+  for (let i = 0; i < 3; i++) if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) - (y[i] || 0);
+  return 0;
+}
+const latestVer = () => (data.pcs || []).map((p) => p.script_version).filter(Boolean).sort(cmpVer).pop();
+const MONITOR = { OBS_MONITORING_TYPE_NONE: 'sin escucha', OBS_MONITORING_TYPE_MONITOR_ONLY: 'solo escucha', OBS_MONITORING_TYPE_MONITOR_AND_OUTPUT: 'escucha y salida' };
+const fmtDb = (v) => (v === null || v === undefined ? '-' : Number(v) <= -120 ? 'silencio total' : String(v).replace('.', ',') + ' dB');
+// micro de la mesa en OBS: [estado, texto]
+function obsMic(p) {
+  const o = p.obs;
+  if (!o) return null;
+  if (o.state === 'ok') {
+    const m = o.mic || {};
+    if (!m.exists) return ['bad', `OBS: no está la fuente «${m.name || 'Mic Dealer'}»`];
+    const bad = [];
+    if (m.muted) bad.push('silenciado');
+    if (m.monitor === 'OBS_MONITORING_TYPE_NONE') bad.push('sin escucha (no sale por la Scarlett)');
+    if (Array.isArray(m.filters)) {
+      const dn = m.filters.filter((f) => f.kind === 'atkaudio_plugin_host');
+      if (!dn.length) bad.push('sin filtro de ruido'); else if (!dn.some((f) => f.enabled)) bad.push('filtro de ruido apagado');
+    }
+    return bad.length ? ['bad', `${m.name}: ${bad.join(', ')}`] : ['ok', `${m.name} bien: ${MONITOR[m.monitor] || m.monitor || '?'}, filtro de ruido encendido`];
+  }
+  return ({
+    closed: ['unk', 'OBS cerrado: no se puede comprobar el micro'],
+    no_config: ['bad', 'OBS sin WebSocket: la Dealer App no puede conectarse y el panel no ve el micro'],
+    disabled: ['bad', 'OBS con el WebSocket apagado: la Dealer App no puede conectarse'],
+    booting: ['unk', 'Recién encendido: el micro se comprueba en el próximo reporte'],
+    setup_running: ['unk', 'Pasando el setup: el micro se comprueba al terminar'],
+    no_profile: ['unk', 'No encuentro la carpeta del usuario de la mesa (¿sin sesión?)'],
+  })[o.state] || ['unk', 'No se pudo preguntar a OBS' + (o.error ? ': ' + o.error : '')];
+}
+function micLevel(p) {
+  const m = p.obs && p.obs.state === 'ok' && p.obs.mic;
+  if (!m || !m.exists) return null;
+  if (m.peak_db === null || m.peak_db === undefined) return 'sin señal medida (la fuente no está activa)';
+  return `pico ${fmtDb(m.peak_db)} · medio ${fmtDb(m.level_db)} (${String(m.sampled_s || 3).replace('.', ',')} s, ${since(p.collected_at || p.received_at, new Date(data.now))})`;
+}
+// lista de montaje: [[estado ok|bad|warn|unk, texto]]; null = setup anterior a 5.24 (no manda "expect")
+function montaje(p) {
+  const e = p.expect;
+  if (!e) return null;
+  const items = [];
+  const apps = p.apps || [];
+  for (const a of apps) items.push(a.installed ? ['ok', `${a.name} instalada`] : ['bad', `${a.name}: no instalada${a.path ? '' : ' (el setup aún no tiene su ruta)'}`]);
+  for (const a of apps) {
+    if (!a.autostart || !a.task || !a.installed) continue;
+    items.push((p.tasks || []).some((t) => t.name === a.task) ? ['ok', `${a.name} arranca con Windows`] : ['bad', `${a.name} no arranca con Windows (falta su tarea: pasa el setup)`]);
+  }
+  if (e.scarlett) items.push((p.focusrite || []).length ? ['ok', `Scarlett conectada (${p.focusrite[0]})`] : ['bad', 'Scarlett no conectada']);
+  if (e.ethernet) {
+    const wired = (p.network || []).some((n) => n.type === '802.3' && n.status === 'Up' && n.ip && !DEVICE_NIC.test(n.name + ' ' + (n.desc || '')));
+    items.push(wired ? ['ok', 'Red por cable'] : ['bad', 'Sin red por cable (las mesas van por cable)']);
+  }
+  if (e.obs) { const o = obsMic(p); if (o) items.push(o); }
+  if (e.hdmi) {
+    const h = p.hdmi_config;
+    if (h) items.push(!h.exists ? ['warn', 'HDMI Mirror sin configuración en este PC'] : !h.mirror_on_open ? ['warn', 'HDMI Mirror no empieza el espejo al abrirse'] : ['ok', 'HDMI Mirror configurado']);
+  }
+  const b = p.backup;
+  items.push(!b || (!b.sent_at && !b.error) ? ['unk', 'Copia de configuración: todavía no (se hace a los 10 min de encender y cada hora si algo cambia)']
+    : b.error ? ['warn', `Copia de configuración: ${b.error}`]
+    : ['ok', `Copia de configuración del ${dateTime(b.sent_at)}`]);
+  const last = latestVer();
+  items.push(last && cmpVer(p.script_version, last) < 0 ? ['warn', `Setup v${p.script_version} (la última es v${last})`] : ['ok', `Setup v${p.script_version || '?'}`]);
+  return items;
+}
+
 // ------------------------------------------------------------ health
 function analyse(p, now) {
   const issues = [];
@@ -314,7 +384,12 @@ function analyse(p, now) {
   for (const e of reopened) issues.push(['warn', `${e.app} se cerró y el vigilante la reabrió (${new Date(e.at).toLocaleTimeString('es-MX', { hour: '2-digit', minute: '2-digit' })})`]);
   for (const w of p.warnings || []) issues.push(['warn', w]);
   if (p.scarlett && p.scarlett.device && p.scarlett.status && p.scarlett.status !== 'OK') issues.push(['warn', `Scarlett con estado ${p.scarlett.status}`]);
-  const h = issues.some((i) => i[0] === 'bad') ? 'bad' : issues.some((i) => i[0] === 'warn') ? 'warn' : 'ok';
+  // montaje: lo que falta (las apps sin instalar ya salen arriba; la version del setup solo en su pestaña)
+  for (const [st, t] of montaje(p) || []) {
+    if (st === 'bad' && !/: no instalada/.test(t)) issues.push(['bad', t]);
+    else if (st === 'warn' && !/^Setup v/.test(t)) issues.push(['warn', t]);
+  }
+  const h =issues.some((i) => i[0] === 'bad') ? 'bad' : issues.some((i) => i[0] === 'warn') ? 'warn' : 'ok';
   return { h, issues };
 }
 
@@ -407,7 +482,7 @@ function card(p, now) {
 
 // ------------------------------------------------------------ detail drawer
 const kv = (rows) => `<dl class="kv">${rows.filter((r) => r && r[1] !== undefined && r[1] !== null && r[1] !== '').map(([k, v, raw]) => `<dt>${esc(k)}</dt><dd>${raw ? v : esc(v)}</dd>`).join('')}</dl>`;
-const TABS = [['resumen', 'Resumen'], ['apps', 'Apps y tareas'], ['red', 'Red'], ['logs', 'Logs del setup'], ['datos', 'Datos completos']];
+const TABS = [['resumen', 'Resumen'], ['montaje', 'Montaje y copias'], ['apps', 'Apps y tareas'], ['red', 'Red'], ['logs', 'Logs del setup'], ['datos', 'Datos completos']];
 
 function openDrawer(id, tab) { drawer = { id, tab: tab || 'resumen' }; renderDrawer(true); }
 function closeDrawer() { drawer = null; $('drawer-root').innerHTML = ''; document.body.style.overflow = ''; }
@@ -429,8 +504,9 @@ function renderDrawer(full) {
   $('tabs').innerHTML = TABS.map(([k, t]) => `<button class="tab ${drawer.tab === k ? 'on' : ''}" data-tab="${k}">${t}</button>`).join('');
   if (drawer.tab === 'logs' && !full && $('dbody').dataset.shown === 'logs') return; // no recargar el log abierto
   $('dbody').dataset.shown = drawer.tab;
-  $('dbody').innerHTML = ({ resumen: tabResumen, apps: tabApps, red: tabRed, logs: tabLogs, datos: tabDatos })[drawer.tab](p, now, a);
+  $('dbody').innerHTML = ({ resumen: tabResumen, montaje: tabMontaje, apps: tabApps, red: tabRed, logs: tabLogs, datos: tabDatos })[drawer.tab](p, now, a);
   if (drawer.tab === 'logs') loadLogs(p.id);
+  if (drawer.tab === 'montaje') loadBackups(p.id);
 }
 
 const temperatureFormat = new Intl.NumberFormat('es-MX', { style: 'unit', unit: 'celsius', maximumFractionDigits: 1 });
@@ -457,6 +533,8 @@ function tabResumen(p, now, a) {
   <div class="sect"><h4>Windows</h4>${kv([['Edición', w.caption], ['Versión', `${w.display_version || ''} (build ${w.build || '?'})`], ['Setup Kerma', 'v' + (p.script_version || '?')]])}</div>
   <div class="sect"><h4>Audio y acceso remoto</h4>${kv([...((p.focusrite || []).length || p.scarlett ? scarlettRows(p) : [['Focusrite', 'no conectada']]),
     ['Micrófono', p.audio && p.audio.default_recording], ['Salida', p.audio && p.audio.default_playback],
+    ...(obsMic(p) ? [['Micro en OBS', `<span class="${{ ok: 'ok', bad: 'bad', warn: 'warn' }[obsMic(p)[0]] || 'mut'}">${esc(obsMic(p)[1])}</span>`, true]] : []),
+    ...(micLevel(p) ? [['Nivel del micro', micLevel(p)]] : []),
     ['RustDesk', p.remote ? `servicio ${p.remote.rustdesk_service} (${p.remote.rustdesk_start}) · puerto ${p.remote.port} ${p.remote.listening ? '<span class="ok">abierto</span>' : '<span class="bad">CERRADO</span>'}` : 'no instalado', true]])}</div>
   ${tabVigilante(p, now)}
   ${(p.startup_log || []).length ? `<div class="sect"><h4>Último arranque (pantalla de la mesa)</h4><div class="mono" style="font-size:12px;white-space:pre-wrap;color:var(--mut)">${esc(p.startup_log.join('\n'))}</div></div>` : ''}
@@ -508,6 +586,27 @@ function tabRed(p) {
   }).join('') || '<p class="mut">Sin datos de red.</p>';
 }
 
+const MJ_DOT = { ok: 'bg-ok', bad: 'bg-bad', warn: 'bg-warn', unk: 'bg-off' };
+function tabMontaje(p) {
+  const mj = montaje(p);
+  const list = mj
+    ? `<div class="issues">${mj.map(([st, t]) => `<div class="${st === 'unk' ? 'mut' : st === 'ok' ? '' : st}"><span class="dot ${MJ_DOT[st]}" style="transform:translateY(-1px)"></span><span>${esc(t)}</span></div>`).join('')}</div>`
+    : `<p class="mut">Este PC tiene el setup v${esc(p.script_version || '?')}: pásale el setup 5.24.0 o posterior para ver aquí todo lo que le falta (Card Scanner, tareas de arranque, Scarlett, micro de OBS…). Mientras, lo que falta de sus apps sale en <b>Avisos</b>.</p>`;
+  return `<div class="sect"><h4>Montaje: lo que debe tener este PC</h4>${list}</div>
+    <div class="sect"><h4>Copias de configuración</h4>
+      <p class="mut" style="margin:0 0 12px;font-size:12.5px">OBS (escenas, perfil, filtros y contraseña del WebSocket), perfiles de Stream Deck, HDMI Mirror y tareas de arranque. Una por día si algo cambió; se guardan 30 días aquí y cada noche se copian al Drive de Kerma (carpeta «PC Backups»).</p>
+      <div id="backuplist"><span class="mut">Cargando…</span></div></div>`;
+}
+async function loadBackups(id) {
+  try {
+    const r = backupCache[id] || (backupCache[id] = await api('GET', '/api/backup?id=' + encodeURIComponent(id)));
+    if (!$('backuplist')) return;
+    $('backuplist').innerHTML = r.backups.length
+      ? `<table class="list"><tr><th>Día</th><th>Hecha</th><th>Tamaño</th><th></th></tr>${r.backups.map((b) => `<tr><td class="mono">${esc(b.day)}</td><td class="mut">${esc(dateTime(b.at))}</td><td class="mono">${(b.size / 1024).toFixed(0)} KB</td><td><a class="btn peq" href="/api/backup?id=${encodeURIComponent(id)}&day=${encodeURIComponent(b.day)}" download>Descargar</a></td></tr>`).join('')}</table>`
+      : '<span class="mut">Todavía no hay copias de este PC. Las manda el setup 5.24.0 o posterior.</span>';
+  } catch (err) { if ($('backuplist')) $('backuplist').innerHTML = '<span class="bad">Error: ' + esc(err.message) + '</span>'; }
+}
+
 function tabLogs() { return '<div class="loglist" id="loglist"><span class="mut">Cargando…</span></div><pre id="logtext" hidden></pre>'; }
 async function loadLogs(id) {
   try {
@@ -525,6 +624,7 @@ async function load() {
   try {
     data = await api('GET', '/api/status');
     for (const k in logCache) delete logCache[k];
+    for (const k in backupCache) delete backupCache[k];
     $('login').hidden = true; $('app').hidden = false; render();
   } catch (e) {
     if (e.status === 401) { closeDrawer(); showLogin(''); }
