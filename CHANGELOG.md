@@ -2,6 +2,11 @@
 
 Todas las versiones de Kerma PC Setup, de la más reciente a la más antigua. El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y la numeración sigue el [versionado semántico](https://semver.org/lang/es/).
 
+## [5.23.1] - 2026-12-03 - Reinicio de la Scarlett Solo 4th Gen
+
+### Arreglado
+- **El reinicio de la Scarlett (panel, Companion y MCR) ya no se niega con la Scarlett Solo 4th Gen.** Sin el driver de Focusrite cargado (por ejemplo, durante el setup, antes de reiniciar), Windows la ve como varias piezas USB: audio, «Focusrite Control»... Antes salía «hay 4 dispositivos Focusrite/Scarlett: no se toca ninguno» (pasó en BJ04). Ahora, si todas cuelgan del mismo dispositivo USB de Focusrite, se reinicia ese, que reinicia la Scarlett entera. Si son dos Scarlett distintas, sigue sin tocar ninguna.
+
 ## [5.23.0] - 2026-12-03 - atkAudio en la carpeta nueva de OBS, red de las mesas y ping del IP Tracker (ramas de David)
 
 ### Arreglado

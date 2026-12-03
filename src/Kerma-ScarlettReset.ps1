@@ -75,6 +75,19 @@ function Resolve-KsScarlett {
     }
     if ($c.Count -eq 1) { return @{ Device = $c[0]; Source = 'auto' } }
     if ($c.Count -eq 0) { return @{ Error = 'Windows no ve ninguna Scarlett conectada' } }
+    # Varias piezas de UNA misma Scarlett (la 4th Gen sin el driver de Focusrite cargado sale
+    # como audio, "Focusrite Control", almacenamiento...): todas cuelgan del mismo dispositivo
+    # USB compuesto de Focusrite (VID_1235). Se reinicia ese, que reinicia todas sus piezas.
+    $parents = @($c | ForEach-Object {
+        if ($_.InstanceId -notmatch '&MI_[0-9A-Fa-f]{2}') { [string]$_.InstanceId }
+        else { [string](Get-PnpDeviceProperty -InstanceId $_.InstanceId -KeyName 'DEVPKEY_Device_Parent' -ErrorAction SilentlyContinue).Data }
+    } | Sort-Object -Unique)
+    if ($parents.Count -eq 1 -and $parents[0] -match '^USB\\VID_1235&PID_[0-9A-Fa-f]{4}\\' -and $parents[0] -notmatch '&MI_') {
+        $usb = Get-PnpDevice -PresentOnly -InstanceId $parents[0] -ErrorAction SilentlyContinue
+        $named = @($c | Where-Object { $_.FriendlyName -like '*Scarlett*' } | Select-Object -First 1)
+        $label = if ($named) { [string]$named[0].FriendlyName } else { [string]$c[0].FriendlyName }
+        if ($usb) { return @{ Device = $usb; Source = 'auto-usb'; Name = $label } }
+    }
     return @{ Error = ('hay {0} dispositivos Focusrite/Scarlett: no se toca ninguno para no equivocarse' -f $c.Count) }
 }
 
@@ -112,7 +125,7 @@ function Get-KsState([string]$id) {
 function Get-KsScarlettInfo {
     $r = Resolve-KsScarlett
     $info = [ordered]@{ v = 1; device = $null; status = $null; source = $null; error = $null; david_agent = (Test-KsDavidAgent); last = (Get-KsLast) }
-    if ($r.Error) { $info.error = $r.Error } else { $info.device = [string]$r.Device.FriendlyName; $info.status = [string]$r.Device.Status; $info.source = $r.Source }
+    if ($r.Error) { $info.error = $r.Error } else { $info.device = $(if ($r.Name) { [string]$r.Name } else { [string]$r.Device.FriendlyName }); $info.status = [string]$r.Device.Status; $info.source = $r.Source }
     return $info
 }
 
@@ -151,7 +164,7 @@ function Invoke-KsScarlettReset([string]$by = 'manual', [string]$since) {
         if ($r.Error) { $res.msg = $r.Error; Save-KsResult $res; return $res }
         $dev = $r.Device
         $id = $dev.InstanceId
-        $res.device = [string]$dev.FriendlyName
+        $res.device = $(if ($r.Name) { [string]$r.Name } else { [string]$dev.FriendlyName })
         try {
             Write-KsLog ("Reinicio pedido por {0}: '{1}' [{2}] estado {3}" -f $by, $dev.FriendlyName, $id, $dev.Status)
             $out = & "$env:WINDIR\System32\pnputil.exe" /restart-device $id 2>&1
