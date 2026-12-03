@@ -72,7 +72,7 @@
                         Referer = 'https://www.hikvision.com/en/support/download/software/ivms4200-series/'
                         Args = '/silent'; CheckReg = 'iVMS-4200*'; TimeoutMin = 20 }
         Deskflow   = @{ Name = 'Deskflow';      Source = 'winget'; Id = 'Deskflow.Deskflow';    Check = 'C:\Program Files\Deskflow\deskflow.exe' }
-        # Id sale de ajustes.psd1 (Audio.ScarlettPackageId); se instala si hay una Focusrite conectada.
+        # Id sale de ajustes.psd1; en las mesas se instala aunque la Focusrite no este conectada.
         # Su paquete de winget solo pasa /silent y el instalador (Inno) pregunta si reiniciar: se
         # sustituye por el modo totalmente silencioso y el script reinicia al final.
         Focusrite  = @{ Name = 'Focusrite Control 2 (Scarlett)'; Source = 'winget'; Id = ''; Check = ''; Override = '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP-'; Restart = $true; Process = 'Focusrite Control 2' }

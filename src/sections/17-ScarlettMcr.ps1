@@ -83,7 +83,9 @@
         Write-Ok (L 'Scarlett agent updated. Existing MCR registration retained.' 'Agente Scarlett actualizado. Se conservó el registro existente en MCR.')
         return
     }
-    $headers['X-Scarlett-Setup-Key'] = [string]$pc.Key
+    $setupKey = ([string]$pc.Key).Trim().ToUpperInvariant()
+    $headers['X-Scarlett-Setup-Key'] = $setupKey
+    Write-Note ((L 'MCR enrollment for {0}: Setup key {1}, profile IP {2}.' 'Alta en MCR para {0}: clave de Setup {1}, IP del perfil {2}.') -f $pc.Label, $setupKey, $pc.Net.IP)
     $route = 'auto-enroll'
     if ($invite) {
         if ($invite -cnotmatch '^[A-Za-z0-9_-]{43}$') {
@@ -123,7 +125,7 @@
                     }
                     403 {
                         if ($invite) { L 'Verify that MCR allows enrollment by invitation from this PC.' 'Verifica que MCR permita el alta por invitación desde esta PC.' }
-                        else { L 'Confirm the Setup key and reserved IP in Scarlett automatic enrollment.' 'Confirma la clave de Setup y la IP reservada en Alta automática de Scarlett.' }
+                        else { (L 'In internal MCR, check the automatic enrollment assignment for {0}: exact Setup key {1}, reserved IP {2}.' 'En MCR interno, revisa la asignación de alta automática para {0}: clave exacta de Setup {1}, IP reservada {2}.') -f $pc.Label, $setupKey, $pc.Net.IP }
                     }
                     404 {
                         if ($invite) { L 'Enrollment by invitation is unavailable on this MCR.' 'Este MCR no tiene disponible el alta por invitación.' }

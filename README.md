@@ -65,6 +65,10 @@ Kerma-PCSetup.bat -Check
 
 ## Registrar Scarlett en Kerma MCR
 
+En modo Automático, las mesas requieren Ethernet conectado para asignar la IP fija. Las mesas marcadas como `Wi-Fi` en el inventario, como Sandbox 01, conservan esa selección. Setup incluye Focusrite Control 2 en los programas del perfil de mesa aunque la interfaz USB todavía esté desconectada.
+
+El nombre que eliges al inicio determina la clave de Setup que se envía a MCR. Por ejemplo, **Blackjack 04** envía **`BJ04`**. Guarda esa clave exacta y la IP reservada en **Scarlett → Alta automática** del MCR interno. Para una PC nueva, la aprobación por huella sigue disponible en MCR mientras Setup consulta en modo Automático.
+
 El perfil de mesa instala el agente Scarlett para que arranque con Windows, incluso antes de iniciar sesión. En el MCR de la red interna, un administrador guarda una asignación en **Scarlett → Alta automática** con la mesa del catálogo, la clave de Setup y la IP reservada del PC. Al ejecutar Setup en esa PC, una instalación con el token Scarlett existente se confirma automáticamente.
 
 En una PC nueva o de reemplazo, Setup muestra una huella. El administrador actualiza las solicitudes en el mismo diálogo, compara la huella y aprueba. En modo Manual, al aparecer la huella puedes esperar hasta 90 segundos o continuar con el alta pendiente. En Automático, Setup consulta la aprobación durante un máximo de 90 segundos. Si Setup ya continuó, vuelve a ejecutar el paso de Scarlett después de aprobar. Para usar una invitación explícita como alternativa, proporciona el código mediante la variable de entorno `KERMA_MCR_SCARLETT_INVITATION` del proceso que ejecuta Setup.

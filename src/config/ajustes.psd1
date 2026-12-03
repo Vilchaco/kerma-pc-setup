@@ -28,7 +28,7 @@
     # Audio: Scarlett Solo 3rd Gen -> Focusrite Control 2
     Audio = @{
         ScarlettPackageId         = 'FocusriteAudioEngineeringLtd.FocusriteControl2'
-        ScarlettPcTypes           = @()       # tipos donde instalarlo aunque no este conectada
+        ScarlettPcTypes           = @('Table')       # tipos donde instalarlo aunque no este conectada
         ScarlettAsDefaultPlayback = $true     # la Scarlett tambien es la salida predeterminada
     }
 
