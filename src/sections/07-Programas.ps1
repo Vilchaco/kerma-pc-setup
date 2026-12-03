@@ -1,6 +1,6 @@
 ﻿# =====================================================================
 #  PROGRAMAS: instalar / actualizar los del perfil (winget o releases de
-#  GitHub), mas Focusrite Control 2 si hay una Scarlett conectada.
+#  GitHub), mas Focusrite Control 2 en mesas o si hay una Scarlett conectada.
 # =====================================================================
 
 # Que winget arranque de verdad: el alias puede existir y estar roto para este usuario

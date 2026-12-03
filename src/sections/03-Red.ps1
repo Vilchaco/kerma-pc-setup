@@ -70,24 +70,33 @@ function Invoke-NetworkSetup($pc) {
     # -- adaptador
     $nic = $null
     if ($script:Auto) {
-        # 1) el que ya tiene esta IP  2) el que sale a internet (ruta por defecto)
-        # 3) el primer Ethernet conectado que no sea de un aparato. El ATEM Mini
-        # por USB aparece como Ethernet conectado con su propia red (BJ01): no se toca.
+        # En mesas, elegir primero el medio del inventario. Solo Wi-Fi explícito usa radio.
         $devices = 'Blackmagic|ATEM|Virtual|Hyper-V|VMware|VirtualBox|TAP-|Bluetooth|Loopback'
         $cands = @($adapters | Where-Object { $_.Status -eq 'Up' -and $_.InterfaceDescription -notmatch $devices })
+        if ($pc.Adapter -eq 'Wi-Fi') {
+            $cands = @($cands | Where-Object { $_.MediaType -eq 'Native 802.11' -or $_.PhysicalMediaType -match '802\.11' })
+            if (-not $cands.Count) {
+                Write-Fail (L 'The inventory requires Wi-Fi. Connect to the Kerma Wi-Fi and run Setup again.' 'El inventario requiere Wi-Fi. Conecta el equipo al Wi-Fi de Kerma y ejecuta Setup otra vez.')
+                return
+            }
+        } elseif ($pc.Type -eq 'Table') {
+            $cands = @($cands | Where-Object { $_.MediaType -eq '802.3' -and $_.PhysicalMediaType -notmatch '802\.11|Wireless' })
+            if (-not $cands.Count) {
+                Write-Fail (L 'No connected Ethernet adapter for this table. Connect the LAN cable and run Setup again. Static IP was not applied.' 'La mesa no tiene un adaptador Ethernet conectado. Conecta el cable LAN y ejecuta Setup otra vez. No se aplicó la IP fija.')
+                return
+            }
+        }
         $why = ''
         $nic = $cands | Where-Object { Get-NetIPAddress -InterfaceIndex $_.ifIndex -AddressFamily IPv4 -ErrorAction SilentlyContinue | Where-Object { $_.IPAddress -eq $net.IP } } | Select-Object -First 1
         if ($nic) { $why = L 'it already has this IP' 'ya tiene esta IP' }
-        # el inventario dice Wi-Fi (Sandbox del training room): el Wi-Fi conectado, aunque haya cable
-        if (-not $nic -and $pc.Adapter -eq 'Wi-Fi') {
-            $nic = $cands | Where-Object { $_.MediaType -eq 'Native 802.11' -or $_.PhysicalMediaType -match '802\.11' } | Select-Object -First 1
-            if ($nic) { $why = L 'Wi-Fi, as set in the inventory' 'Wi-Fi, como dice el inventario' }
-            else { Write-Fail (L 'This PC goes on Wi-Fi but the Wi-Fi is not connected: connect it to the casino network and run the setup again. Network left unchanged.' 'Este PC va por Wi-Fi pero el Wi-Fi no está conectado: conéctalo a la red del casino y vuelve a pasar el setup. La red queda como está.'); return }
-        }
         if (-not $nic) {
             $route = Get-NetRoute -DestinationPrefix '0.0.0.0/0' -ErrorAction SilentlyContinue | Sort-Object -Property RouteMetric |
                 Where-Object { $cands.ifIndex -contains $_.InterfaceIndex } | Select-Object -First 1
             if ($route) { $nic = $cands | Where-Object { $_.ifIndex -eq $route.InterfaceIndex } | Select-Object -First 1; $why = L 'it is the one with internet' 'es el que tiene internet' }
+        }
+        if (-not $nic -and $pc.Adapter -eq 'Wi-Fi') {
+            $nic = $cands | Select-Object -First 1
+            $why = L 'Wi-Fi, as set in the inventory' 'Wi-Fi, como dice el inventario'
         }
         if (-not $nic) { $nic = $cands | Where-Object { $_.MediaType -eq '802.3' } | Select-Object -First 1; $why = L 'first connected Ethernet' 'primer Ethernet conectado' }
         if (-not $nic) { Write-Fail (L 'No connected network adapter (ignoring ATEM / virtual ones) - network left unchanged.' 'Ningún adaptador de red conectado (sin contar ATEM ni virtuales): la red queda como está.'); return }

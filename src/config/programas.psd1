@@ -51,8 +51,8 @@
         # atkAudio: VST3 dentro de OBS (gratis, AGPL). El zip de la release trae un zip por
         # plataforma; el portable de Windows se extrae en la carpeta de OBS.
         AtkAudio   = @{ Name = 'atkAudio (VST3 in OBS)'; Source = 'github'; Repo = 'atkAudio/PluginForObsRelease'; Asset = '^atkAudio-PluginForObs\.zip$'
-                        Inner = '^portable-atkaudio-pluginforobs-[0-9.]+-Windows\.zip$'; InstallTo = 'C:\Program Files\obs-studio'
-                        Check = 'C:\Program Files\obs-studio\obs-plugins\64bit\atkaudio-pluginforobs.dll'; Process = 'obs64'; Requires = 'OBS' }
+                        Inner = '^portable-atkaudio-pluginforobs-[0-9.]+-Windows\.zip$'; InstallTo = 'C:\ProgramData\obs-studio'
+                        Check = 'C:\ProgramData\obs-studio\plugins\atkaudio-pluginforobs\atkaudio-pluginforobs.dll'; Process = 'obs64'; Requires = 'OBS' }
         # Alt Denoiser: cancelacion de ruido (DeepFilterNet) que usa el filtro atkAudio de OBS.
         # Sin licencia publicada: no se sube al repositorio, se baja de su release. Version fija:
         # la que se probo en BJ01; el filtro de OBS lo busca en VST3\Alt-Denoiser.vst3 (un archivo).
@@ -72,7 +72,7 @@
                         Referer = 'https://www.hikvision.com/en/support/download/software/ivms4200-series/'
                         Args = '/silent'; CheckReg = 'iVMS-4200*'; TimeoutMin = 20 }
         Deskflow   = @{ Name = 'Deskflow';      Source = 'winget'; Id = 'Deskflow.Deskflow';    Check = 'C:\Program Files\Deskflow\deskflow.exe' }
-        # Id sale de ajustes.psd1 (Audio.ScarlettPackageId); se instala si hay una Focusrite conectada.
+        # Id sale de ajustes.psd1; en las mesas se instala aunque la Focusrite no este conectada.
         # Su paquete de winget solo pasa /silent y el instalador (Inno) pregunta si reiniciar: se
         # sustituye por el modo totalmente silencioso y el script reinicia al final.
         Focusrite  = @{ Name = 'Focusrite Control 2 (Scarlett)'; Source = 'winget'; Id = ''; Check = ''; Override = '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP-'; Restart = $true; Process = 'Focusrite Control 2' }
