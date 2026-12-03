@@ -2,6 +2,15 @@
 
 Todas las versiones de Kerma PC Setup, de la más reciente a la más antigua. El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y la numeración sigue el [versionado semántico](https://semver.org/lang/es/).
 
+## [5.24.1] - 2026-12-03 - Arreglos de las copias de configuración y del panel
+
+### Arreglado
+- **Los PCs volvían a recibir un error del panel en cada reporte** (desde el 30-nov por la noche, y otra vez hoy desde las 18:01). Sus datos sí se guardaban, pero no recibían las órdenes del panel: sincronizar el reloj, reiniciar la Scarlett o el modo mantenimiento. Era el panel publicado desde un equipo con una versión vieja de la librería de Netlify Blobs. Ya está publicado otra vez con la buena.
+- **La copia ya no lleva `service.json` de OBS**, que guarda la clave de emisión. Las mesas no emiten desde OBS.
+- **Si nada cambió, la copia espera una hora de verdad.** Antes volvía a leer y comparar todos los archivos cada 5 minutos.
+- **Límite de la copia en 4 MB**, porque Netlify rechaza ya un envío de 4,8 MB. Si se pasa, sale sin los perfiles de Stream Deck.
+- **En los PCs de oficina, una app de arranque sin ruta (Cameras) ya no sale como «no instalada».** Solo se marca en las mesas, donde la Dealer App y el Card Scanner sí tienen que estar.
+
 ## [5.24.0] - 2026-12-03 - Montaje de cada PC, audio de OBS en el panel y copias de configuración
 
 ### Añadido

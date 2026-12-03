@@ -21,6 +21,8 @@ function Get-StatusConfig($pc) {
         $proc = if ($path -match '\.exe$') { [IO.Path]::GetFileNameWithoutExtension($path) } else { '' }
         $task = if ($a.SelfStarts) { '' } else { "$hostName - $($a.Name) Startup" }
         if ($list.Contains($k)) { $list[$k].autostart = $true; $list[$k].task = $task; continue }
+        # sin ruta en un PC que no es mesa (Cameras de la oficina): como antes, no se manda
+        if (-not $path -and $pc.Profile -ne 'Table') { continue }
         # sin ruta (Card Scanner o Dealer App sin instalar): se manda igual, para que el
         # panel sepa que esta mesa la necesita y la marque como que falta
         $list[$k] = @{ name = $a.Name; check = $path; process = $proc; autostart = $true; task = $task }

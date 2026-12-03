@@ -448,7 +448,8 @@ if ($cfg -and $cfg.expect -and $cfg.expect.hdmi) {
 # there and in Kerma's Drive). ONLY the files listed here: never status.key, the Kerma
 # Remote key, RustDesk or anything else of C:\ProgramData\Kerma.
 $BackupState = Join-Path $Here 'backup.json'
-$BackupMaxBytes = 5MB
+# the panel takes up to ~4.4 MB (measured 3-dec-2026; 4.8 MB is refused by Netlify)
+$BackupMaxBytes = 4MB
 function Get-BackupFiles([string]$profileDir) {
     $out = New-Object System.Collections.ArrayList
     function Add-Tree([string]$root, [string]$zipRoot, [string[]]$include, [string[]]$skipDirs) {
@@ -458,6 +459,8 @@ function Get-BackupFiles([string]$profileDir) {
             if ($skipDirs | Where-Object { $rel -like "$_\*" }) { continue }
             if ($include -and -not ($include | Where-Object { $f.Name -like $_ })) { continue }
             if ($f.Name -like '*.bak*' -or $f.Name -like '*.log') { continue }
+            # service.json = stream key of OBS: never in a copy (the tables do not stream from OBS)
+            if ($f.Name -ieq 'service.json') { continue }
             [void]$out.Add(@{ Path = $f.FullName; Zip = ($zipRoot + '/' + ($rel -replace '\\', '/')) })
         }
     }
@@ -508,7 +511,11 @@ function Invoke-ConfigBackup([string]$profileDir, [bool]$force) {
         foreach ($e in $entries) { [void]$sb.Append($e.Zip).Append(':').Append([BitConverter]::ToString($sha.ComputeHash([byte[]]$e.Bytes))).Append("`n") }
         $hash = ([BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($sb.ToString()))) -replace '-', '').ToLower()
         $st.files = $entries.Count
-        if ($hash -eq $st.hash -and $st.sent_at -and -not $st.error) { return $st }
+        if ($hash -eq $st.hash -and $st.sent_at -and -not $st.error) {
+            # nothing changed: remember the check, so the next one waits an hour
+            Get-Safe { $st | ConvertTo-Json -Compress | Set-Content -LiteralPath $BackupState -Encoding UTF8 } | Out-Null
+            return $st
+        }
         Add-Type -AssemblyName System.IO.Compression
         $makeZip = {
             param($list, [string]$omitted)

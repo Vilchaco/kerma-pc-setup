@@ -40,7 +40,7 @@ export const config = { path: ['/api/status', '/api/register', '/api/log', '/api
 // Una copia por PC y dia (hora de Monterrey; la ultima del dia gana), BACKUP_DAYS dias. Blobs bk/<ID>/<dia>
 // e indice bk-index. BACKUP_KEY (env) solo lee copias: no vale para nada mas.
 const BACKUP_DAYS = 30;
-const BACKUP_MAX = 5.5 * 1024 * 1024;
+const BACKUP_MAX = 4.5 * 1024 * 1024;   // Netlify rechaza ya un cuerpo de 4,8 MB (medido 3-dic)
 const mtyDay = (d) => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Monterrey', year: 'numeric', month: '2-digit', day: '2-digit' }).format(d);
 const cleanDay = (v) => (/^\d{4}-\d{2}-\d{2}$/.test(String(v || '')) ? String(v) : '');
 
