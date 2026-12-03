@@ -141,7 +141,7 @@ function Invoke-StatusPanel($pc) {
         } finally { $pin = $null }
     }
 
-    if ($pc.Type -eq 'Table') {
+    if ($pc.Type -eq 'Table' -or $pc.Profile -eq 'MCR') {
         try { Install-CpuTemperatureProvider }
         catch {
             Write-Warn ((L 'CPU temperature setup failed: {0}. Status reporting will continue.' 'Falló la instalación del monitor de temperatura del CPU: {0}. El equipo seguirá reportando.') -f $_.Exception.Message)

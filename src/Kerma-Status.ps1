@@ -132,7 +132,7 @@ function Get-CpuPackageTemperatureC {
                 if ($processor.HardwareType -ne 'Cpu') { continue }
                 $processor.Update()
                 foreach ($sensor in $processor.Sensors) {
-                    if ($sensor.SensorType -ne 'Temperature' -or $sensor.Name -ne 'CPU Package' -or $null -eq $sensor.Value) { continue }
+                    if ($sensor.SensorType -ne 'Temperature' -or $sensor.Name -notin @('CPU Package', 'Core (Tctl/Tdie)') -or $null -eq $sensor.Value) { continue }
                     $value = [double]$sensor.Value
                     if ($value -ge -40 -and $value -le 150 -and ($null -eq $max -or $value -gt $max)) { $max = $value }
                 }
