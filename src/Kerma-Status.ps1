@@ -486,10 +486,11 @@ function Read-Shared([string]$path) {
 }
 function Invoke-ConfigBackup([string]$profileDir, [bool]$force) {
     $st = if (Test-Path -LiteralPath $BackupState) { Get-Safe { Get-Content -LiteralPath $BackupState -Raw | ConvertFrom-Json } } else { $null }
-    if (-not $st) { $st = [pscustomobject]@{ hash = $null; sent_at = $null; checked_at = $null; size = $null; files = $null; error = $null } }
+    if (-not $st) { $st = [pscustomobject]@{ hash = $null; sent_at = $null; checked_at = $null; size = $null; files = $null; error = $null; note = $null } }
     $now = (Get-Date).ToUniversalTime()
     if (-not $force -and $st.checked_at -and ($now - [datetime]$st.checked_at).TotalMinutes -lt 60) { return $st }
     $st.checked_at = $now.ToString('o')
+    if (-not ($st.PSObject.Properties.Name -contains 'note')) { $st | Add-Member -NotePropertyName note -NotePropertyValue $null }
     try {
         $entries = New-Object System.Collections.ArrayList
         foreach ($f in (Get-BackupFiles $profileDir)) {
@@ -509,23 +510,35 @@ function Invoke-ConfigBackup([string]$profileDir, [bool]$force) {
         $st.files = $entries.Count
         if ($hash -eq $st.hash -and $st.sent_at -and -not $st.error) { return $st }
         Add-Type -AssemblyName System.IO.Compression
-        $zms = New-Object IO.MemoryStream
-        $zip = New-Object IO.Compression.ZipArchive($zms, [IO.Compression.ZipArchiveMode]::Create, $true)
-        try {
-            $manifest = [ordered]@{ key = if ($cfg) { [string]$cfg.key } else { $null }; hostname = $env:COMPUTERNAME; at = $now.ToString('o')
-                script_version = if ($cfg) { [string]$cfg.script_version } else { $null }; profile_dir = $profileDir; hash = $hash
-                files = @($entries | ForEach-Object { $_.Zip }) }
-            $all = @($entries) + @(@{ Zip = 'manifest.json'; Bytes = [Text.Encoding]::UTF8.GetBytes(($manifest | ConvertTo-Json -Depth 4)) })
-            foreach ($e in $all) {
-                $ze = $zip.CreateEntry([string]$e.Zip, [IO.Compression.CompressionLevel]::Optimal)
-                $s = $ze.Open(); try { $s.Write([byte[]]$e.Bytes, 0, $e.Bytes.Length) } finally { $s.Dispose() }
-            }
-        } finally { $zip.Dispose() }
-        $body = $zms.ToArray()
+        $makeZip = {
+            param($list, [string]$omitted)
+            $zms = New-Object IO.MemoryStream
+            $zip = New-Object IO.Compression.ZipArchive($zms, [IO.Compression.ZipArchiveMode]::Create, $true)
+            try {
+                $manifest = [ordered]@{ key = if ($cfg) { [string]$cfg.key } else { $null }; hostname = $env:COMPUTERNAME; at = $now.ToString('o')
+                    script_version = if ($cfg) { [string]$cfg.script_version } else { $null }; profile_dir = $profileDir; hash = $hash; omitted = $omitted
+                    files = @($list | ForEach-Object { $_.Zip }) }
+                $all = @($list) + @(@{ Zip = 'manifest.json'; Bytes = [Text.Encoding]::UTF8.GetBytes(($manifest | ConvertTo-Json -Depth 4)) })
+                foreach ($e in $all) {
+                    $ze = $zip.CreateEntry([string]$e.Zip, [IO.Compression.CompressionLevel]::Optimal)
+                    $s = $ze.Open(); try { $s.Write([byte[]]$e.Bytes, 0, $e.Bytes.Length) } finally { $s.Dispose() }
+                }
+            } finally { $zip.Dispose() }
+            , $zms.ToArray()
+        }
+        $body = & $makeZip $entries $null
+        $st.note = $null
+        if ($body.Length -gt $BackupMaxBytes) {
+            # too big: the Stream Deck profiles (images) go out first; they can be made again
+            # from the repository (assets\streamdeck). The rest must fit.
+            $big = $body.Length
+            $body = & $makeZip @($entries | Where-Object { $_.Zip -notlike 'streamdeck/*' }) 'streamdeck'
+            $st.note = ('sin perfiles de Stream Deck: con ellos ocupaba {0:N1} MB' -f ($big / 1MB))
+        }
         $st.size = $body.Length
-        if ($body.Length -gt $BackupMaxBytes) { throw ('the copy is {0:N1} MB, more than the {1} MB the panel accepts' -f ($body.Length / 1MB), ($BackupMaxBytes / 1MB)) }
+        if ($body.Length -gt $BackupMaxBytes) { throw ('la copia ocupa {0:N1} MB, mas de los {1} MB que acepta el panel' -f ($body.Length / 1MB), ($BackupMaxBytes / 1MB)) }
         $keyFile = Join-Path $Here 'status.key'
-        if (-not (Test-Path -LiteralPath $keyFile)) { throw 'this PC is not registered in the panel' }
+        if (-not (Test-Path -LiteralPath $keyFile)) { throw 'este PC no esta registrado en el panel' }
         $id = if ($cfg -and $cfg.key) { [string]$cfg.key } else { $env:COMPUTERNAME }
         $url = ($PanelUrl -replace '/api/status$', '/api/backup') + '?id=' + [uri]::EscapeDataString($id)
         Invoke-RestMethod -Uri $url -Method Post -Headers @{ 'x-kerma-key' = (Get-Content -LiteralPath $keyFile -Raw).Trim(); 'x-backup-sha' = $hash } -Body $body -ContentType 'application/zip' -TimeoutSec 60 -UseBasicParsing | Out-Null
@@ -539,10 +552,10 @@ function Invoke-ConfigBackup([string]$profileDir, [bool]$force) {
 $backup = $null
 if ($cfg -and -not $NoSend -and -not $setupRunning -and $bootMin -ge 10) {
     $b = try { Invoke-ConfigBackup $ProfileDir $false } catch { [pscustomobject]@{ error = [string]$_.Exception.Message } }
-    $backup = @{ sent_at = $b.sent_at; checked_at = $b.checked_at; size = $b.size; files = $b.files; error = $b.error; hash = if ($b.hash) { ([string]$b.hash).Substring(0, 12) } else { $null } }
+    $backup = @{ sent_at = $b.sent_at; checked_at = $b.checked_at; size = $b.size; files = $b.files; error = $b.error; note = $b.note; hash = if ($b.hash) { ([string]$b.hash).Substring(0, 12) } else { $null } }
 } elseif (Test-Path -LiteralPath $BackupState) {
     $b = Get-Safe { Get-Content -LiteralPath $BackupState -Raw | ConvertFrom-Json }
-    if ($b) { $backup = @{ sent_at = $b.sent_at; checked_at = $b.checked_at; size = $b.size; files = $b.files; error = $b.error; hash = if ($b.hash) { ([string]$b.hash).Substring(0, 12) } else { $null } } }
+    if ($b) { $backup = @{ sent_at = $b.sent_at; checked_at = $b.checked_at; size = $b.size; files = $b.files; error = $b.error; note = $b.note; hash = if ($b.hash) { ([string]$b.hash).Substring(0, 12) } else { $null } } }
 }
 
 # ------------------------------------------------------------- report

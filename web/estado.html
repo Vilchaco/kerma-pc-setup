@@ -345,10 +345,12 @@ function montaje(p) {
   const b = p.backup;
   items.push(!b || (!b.sent_at && !b.error) ? ['unk', 'Copia de configuración: todavía no (se hace a los 10 min de encender y cada hora si algo cambia)']
     : b.error ? ['warn', `Copia de configuración: ${b.error}`]
-    : ['ok', `Copia de configuración del ${dateTime(b.sent_at)}`]);
+    : ['ok', `Copia de configuración del ${dateTime(b.sent_at)}${b.note ? ' (' + b.note + ')' : ''}`]);
   const last = latestVer();
   items.push(last && cmpVer(p.script_version, last) < 0 ? ['warn', `Setup v${p.script_version} (la última es v${last})`] : ['ok', `Setup v${p.script_version || '?'}`]);
-  return items;
+  // primero lo que falta, luego lo que no se sabe, al final lo que está bien
+  const ORDER = { bad: 0, warn: 1, unk: 2, ok: 3 };
+  return items.map((x, i) => [x, i]).sort((a, b) => ORDER[a[0][0]] - ORDER[b[0][0]] || a[1] - b[1]).map((x) => x[0]);
 }
 
 // ------------------------------------------------------------ health
