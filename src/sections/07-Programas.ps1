@@ -538,6 +538,17 @@ function Install-KermaPackage($key, $p) {
         return
     }
     if ($p.Check -and -not (Test-Path -LiteralPath $p.Check)) { Write-Fail ((L '{0}: installed, but {1} is missing.' '{0}: instalado, pero falta {1}.') -f $p.Name, $p.Check); return }
+    # copias de una instalacion anterior en otra carpeta (atkAudio antes de la 0.36.5): fuera,
+    # solo cuando la nueva ya esta en su sitio, para que OBS no cargue el plugin dos veces
+    foreach ($old in @($p.Legacy)) {
+        if (-not $old) { continue }
+        foreach ($item in @(Get-Item -Path $old -Force -ErrorAction SilentlyContinue)) {
+            try {
+                Remove-Item -LiteralPath $item.FullName -Recurse -Force -ErrorAction Stop
+                Write-Host ((L '  Removed old copy: {0}' '  Copia antigua quitada: {0}') -f $item.FullName) -ForegroundColor DarkGray
+            } catch { Write-Warn ((L 'Could not remove the old copy {0}: {1}' 'No se pudo quitar la copia antigua {0}: {1}') -f $item.FullName, $_.Exception.Message) }
+        }
+    }
     if ($marker) { Set-Content -LiteralPath $marker -Value $rel.Tag -Encoding Ascii }
     if ($updating) {
         Write-Ok ((L '{0} updated to {1}.' '{0} actualizado a {1}.') -f $p.Name, $rel.Tag)

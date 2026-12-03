@@ -2,6 +2,21 @@
 
 Todas las versiones de Kerma PC Setup, de la más reciente a la más antigua. El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y la numeración sigue el [versionado semántico](https://semver.org/lang/es/).
 
+## [5.23.0] - 2026-12-03 - atkAudio en la carpeta nueva de OBS, red de las mesas y ping del IP Tracker (ramas de David)
+
+### Arreglado
+- **atkAudio se instala donde OBS 33 lo busca** (`C:\ProgramData\obs-studio\plugins`). Desde la versión 0.36.5 del plugin (30-nov), con la ruta antigua quedaba en una carpeta que OBS no lee y el setup lo daba por no instalado. Al instalar la nueva, el setup quita la copia anterior de `C:\Program Files\obs-studio` para que OBS no cargue el plugin dos veces.
+
+### Añadido
+- **Ping desde el MCR (IP Tracker).** Todos los PCs aceptan ping (ICMPv4) solo desde `192.168.3.254`.
+- **Temperatura de la CPU también en el PC del MCR**, y lectura en procesadores AMD (`Core (Tctl/Tdie)`).
+- Botón **Guía de instalación** en la cabecera del panel.
+
+### Cambiado
+- **Red de las mesas en modo Automático:** la IP fija va siempre al cable (Ethernet). Si no hay cable conectado, no se toca la red y se avisa. Las mesas marcadas como Wi-Fi en el inventario, como SBX01, siguen por Wi-Fi.
+- **Focusrite Control 2** se instala en todas las mesas aunque la Scarlett no esté conectada en ese momento.
+- La clave de Setup que se manda al MCR va en mayúsculas, y el setup la enseña junto con la IP antes del alta. Si MCR la rechaza, el mensaje dice exactamente qué revisar.
+
 ## [5.22.0] - 2026-11-30 - Alta automática de la Scarlett y temperatura de la CPU (PR de David)
 
 ### Añadido
