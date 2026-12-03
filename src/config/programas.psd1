@@ -51,8 +51,8 @@
         # atkAudio: VST3 dentro de OBS (gratis, AGPL). El zip de la release trae un zip por
         # plataforma; el portable de Windows se extrae en la carpeta de OBS.
         AtkAudio   = @{ Name = 'atkAudio (VST3 in OBS)'; Source = 'github'; Repo = 'atkAudio/PluginForObsRelease'; Asset = '^atkAudio-PluginForObs\.zip$'
-                        Inner = '^portable-atkaudio-pluginforobs-[0-9.]+-Windows\.zip$'; InstallTo = 'C:\Program Files\obs-studio'
-                        Check = 'C:\Program Files\obs-studio\obs-plugins\64bit\atkaudio-pluginforobs.dll'; Process = 'obs64'; Requires = 'OBS' }
+                        Inner = '^portable-atkaudio-pluginforobs-[0-9.]+-Windows\.zip$'; InstallTo = 'C:\ProgramData\obs-studio'
+                        Check = 'C:\ProgramData\obs-studio\plugins\atkaudio-pluginforobs\atkaudio-pluginforobs.dll'; Process = 'obs64'; Requires = 'OBS' }
         # Alt Denoiser: cancelacion de ruido (DeepFilterNet) que usa el filtro atkAudio de OBS.
         # Sin licencia publicada: no se sube al repositorio, se baja de su release. Version fija:
         # la que se probo en BJ01; el filtro de OBS lo busca en VST3\Alt-Denoiser.vst3 (un archivo).
