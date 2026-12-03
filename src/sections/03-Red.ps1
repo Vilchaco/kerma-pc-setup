@@ -15,6 +15,27 @@ function Get-NetPlan($pc) {
     return $plan
 }
 
+function Invoke-IpTrackerFirewall {
+    $name = 'Kerma-IpTracker-IcmpV4'
+    $settings = @{
+        Direction = 'Inbound'
+        Action = 'Allow'
+        Enabled = 'True'
+        Profile = 'Any'
+        Protocol = 'ICMPv4'
+        IcmpType = '8'
+        RemoteAddress = '192.168.3.254'
+        EdgeTraversalPolicy = 'Block'
+        ErrorAction = 'Stop'
+    }
+    if (Get-NetFirewallRule -Name $name -ErrorAction SilentlyContinue) {
+        Set-NetFirewallRule -Name $name @settings | Out-Null
+    } else {
+        New-NetFirewallRule -Name $name -DisplayName 'Kerma IP Tracker (ICMPv4)' @settings | Out-Null
+    }
+    Add-Change (L 'IP Tracker: ping allowed from 192.168.3.254' 'IP Tracker: ping permitido desde 192.168.3.254')
+}
+
 function Invoke-NetworkSetup($pc) {
     Write-Section (L 'NETWORK  (static IP)' 'RED  (IP fija)')
     $net     = Get-NetPlan $pc

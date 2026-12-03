@@ -218,7 +218,7 @@ try {
 
     # ------------------------------------------- fases
     Write-Phase (L 'PHASE 1 - BASE SYSTEM' 'FASE 1 - SISTEMA BASE')
-    foreach ($s in @('Invoke-TimeSetup', 'Invoke-Rename', 'Invoke-NetworkSetup', 'Invoke-WindowsUpdateSetup')) { Invoke-Step $s $selected }
+    foreach ($s in @('Invoke-TimeSetup', 'Invoke-Rename', 'Invoke-NetworkSetup', 'Invoke-IpTrackerFirewall', 'Invoke-WindowsUpdateSetup')) { Invoke-Step $s $selected }
     Write-Phase (L 'PHASE 2 - CLEAN-UP AND SETTINGS' 'FASE 2 - LIMPIEZA Y AJUSTES')
     foreach ($s in @('Invoke-PcTuning', 'Invoke-RemoveJunk')) { Invoke-Step $s $selected }
     Write-Phase (L 'PHASE 3 - PROGRAMS' 'FASE 3 - PROGRAMAS')
