@@ -339,7 +339,9 @@ function Get-ObsAudio([string]$obsDir, [string]$mic = 'Mic Dealer', [int]$sample
     $cts = New-Object System.Threading.CancellationTokenSource 8000
     try {
         $ws = New-Object System.Net.WebSockets.ClientWebSocket
-        $ws.ConnectAsync([uri]"ws://127.0.0.1:$port", $cts.Token).GetAwaiter().GetResult()
+        # [void]: in PowerShell these calls leave an empty object in the output, and the
+        # function would return a list instead of one result (seen on BJ04, 8-dec-2026)
+        [void]$ws.ConnectAsync([uri]"ws://127.0.0.1:$port", $cts.Token).GetAwaiter().GetResult()
         $buf = New-Object byte[] 65536
         $recv = {
             $ms = New-Object IO.MemoryStream
@@ -353,7 +355,7 @@ function Get-ObsAudio([string]$obsDir, [string]$mic = 'Mic Dealer', [int]$sample
         $send = {
             param($obj)
             $bytes = [Text.Encoding]::UTF8.GetBytes(($obj | ConvertTo-Json -Depth 6 -Compress))
-            $ws.SendAsync([ArraySegment[byte]]::new($bytes), [System.Net.WebSockets.WebSocketMessageType]::Text, $true, $cts.Token).GetAwaiter().GetResult()
+            [void]$ws.SendAsync([ArraySegment[byte]]::new($bytes), [System.Net.WebSockets.WebSocketMessageType]::Text, $true, $cts.Token).GetAwaiter().GetResult()
         }
         $hello = & $recv
         if ([int]$hello.op -ne 0) { throw 'no Hello from OBS' }

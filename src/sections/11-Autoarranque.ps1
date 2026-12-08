@@ -42,6 +42,32 @@ function Resolve-AutostartPathsUpfront($pc) {
     if ($changed) { Save-AppPaths $saved }
 }
 
+# Card Scanner: lineas del .bat de arranque que esperan a que su puerto COM abra de verdad.
+# El programa del scanner solo intenta conectar una vez: si al encender aun no responde, se
+# queda parado en el error (BJ04, 8-dic). El puerto se lee de su .bat (-PortName COMx); si no
+# lo lleva, no se espera. Sin limite: si lo enchufan mas tarde, conecta entonces. Si mientras
+# tanto alguien lo abre a mano, la espera termina (codigo 5) y no se abre otro.
+function Get-ScannerWaitLines([string]$path) {
+    $ps = @'
+$m = [regex]::Match([IO.File]::ReadAllText('@PATH@'), '-PortName\s+"?(COM\d+)')
+if (-not $m.Success) { exit 0 }
+$c = $m.Groups[1].Value
+$told = $false
+while ($true) {
+    $p = New-Object System.IO.Ports.SerialPort $c
+    $ok = $false
+    try { $p.Open(); $ok = $true } catch { } finally { $p.Dispose() }
+    if ($ok) { Start-Sleep -Seconds 2; exit 0 }
+    if (@(Get-CimInstance Win32_Process | Where-Object { $_.ProcessId -ne $PID -and $_.CommandLine -match 'Matrix120-Keyboard-Wedge' }).Count) { exit 5 }
+    if (-not $told) { Write-Host "Card Scanner: esperando a que responda en $c. Revisa que este enchufado." -ForegroundColor Yellow; $told = $true }
+    Start-Sleep -Seconds 3
+}
+'@
+    $ps = $ps.Replace('@PATH@', $path.Replace("'", "''"))
+    $enc = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($ps))
+    return @("powershell.exe -NoProfile -ExecutionPolicy Bypass -EncodedCommand $enc", 'if %errorlevel% equ 5 exit /b 0')
+}
+
 # Script que va en el .bat de arranque tras abrir la app: maximizarla y/o darle
 # el foco cuando ya hayan abierto las demas (OBS sale a los 60 s y lo robaria).
 function Get-LaunchHelperScript([string]$proc, [bool]$max, [bool]$focus, [string]$waitFor) {
@@ -237,6 +263,7 @@ function Invoke-AppAutostart($pc) {
         }
         $lines += "cd /d `"$(Split-Path -Path $path -Parent)`""
         if ($app.PreLaunch) { $lines += $app.PreLaunch }
+        if ($app.WaitSerial) { $lines += Get-ScannerWaitLines $path }
         $lines += $start
         if ($app.ShowAfter) {
             # arranca en la bandeja: abrirla otra vez trae su ventana delante (solo admite una copia)

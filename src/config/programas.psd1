@@ -116,11 +116,12 @@
     #  ShowAfter  segundos tras abrirla para abrirla otra vez: las apps que
     #             arrancan escondidas en la bandeja (Stream Deck) muestran
     #             asi su ventana
+    #  WaitSerial espera a que abra el puerto COM que lleva el .bat (Card Scanner)
     #  PreLaunch  lineas del .bat antes de abrir la app. Van LITERALES:
     #             %APPDATA% lo resuelve cmd del usuario al iniciar sesion.
     # -----------------------------------------------------------------
     Apps = @{
-        Scanner    = @{ Name = 'Card Scanner'; Id = '01_scanner';    Path = '';                                                 Expect = 'Start-Matrix120-Keyboard.bat'; Delay = 10; Maximize = $false }
+        Scanner    = @{ Name = 'Card Scanner'; Id = '01_scanner';    Path = '';                                                 Expect = 'Start-Matrix120-Keyboard.bat'; Delay = 10; Maximize = $false; WaitSerial = $true }
         StreamDeck = @{ Name = 'StreamDeck';   Id = '02_streamdeck'; Path = 'C:\Program Files\Elgato\StreamDeck\StreamDeck.exe';  Delay = 15; Maximize = $false; ShowAfter = 20 }
         DealerApp  = @{ Name = 'Dealer App';   Id = '03_dealerapp';  Path = '%LOCALAPPDATA%\Dealer Control\dealer-control.exe'; Expect = 'dealer-control.exe'; Delay = 30; Maximize = $true; FocusLast = $true }
         HdmiMirror = @{ Name = 'HDMI Mirror';  Id = '04_hdmimirror'; Path = 'C:\Kerma\HdmiMirror\HdmiMirror.exe';               Delay = 8;  Maximize = $false; Replaces = 'Mirror App' }

@@ -307,9 +307,11 @@ function Stop-PackageProcesses($p) {
     }
 }
 
-# Programa de winget ya instalado: si hay version nueva, se cierra y se actualiza
+# Programa de winget ya instalado: si hay version nueva, se cierra y se actualiza.
+# Siempre con --source winget: sin el, winget consulta tambien la Tienda y, si su certificado
+# no cuadra, falla todo con 0x8A15005E aunque el programa no sea de la Tienda (BJ04, 8-dic).
 function Update-WingetPackage($key, $p) {
-    $chk = Invoke-Native $script:Winget @('list', '--id', $p.Id, '--exact', '--upgrade-available', '--accept-source-agreements', '--disable-interactivity')
+    $chk = Invoke-Native $script:Winget @('list', '--id', $p.Id, '--exact', '--source', 'winget', '--upgrade-available', '--accept-source-agreements', '--disable-interactivity')
     if ($chk.ExitCode -ne 0) { Write-Ok ((L '{0}: installed and up to date.' '{0}: instalado y al día.') -f $p.Name); return }
     # tabla de winget: Nombre  Id  Version  Disponible  Origen
     $from = ''; $to = ''
@@ -321,7 +323,7 @@ function Update-WingetPackage($key, $p) {
     $vers = if ($from -and $to) { " $from -> $to" } else { '' }
     Write-Host ((L '  {0}: new version, updating{1}...' '  {0}: hay versión nueva, actualizando{1}...') -f $p.Name, $vers)
     Stop-PackageProcesses $p
-    $upArgs = @('upgrade', '--id', $p.Id, '--exact', '--silent', '--accept-package-agreements', '--accept-source-agreements', '--disable-interactivity')
+    $upArgs = @('upgrade', '--id', $p.Id, '--exact', '--source', 'winget', '--silent', '--accept-package-agreements', '--accept-source-agreements', '--disable-interactivity')
     if ($p.Override) { $upArgs += @('--override', $p.Override) }
     $r = Invoke-WingetLive $key $upArgs
     if ($r.ExitCode -eq 0 -or $WingetRebootOk -contains $r.ExitCode) {
@@ -432,12 +434,12 @@ function Install-KermaPackage($key, $p) {
             return
         }
         if (-not $p.Check) {
-            $pre = Invoke-Native $script:Winget @('list', '--id', $p.Id, '--exact', '--accept-source-agreements', '--disable-interactivity')
+            $pre = Invoke-Native $script:Winget @('list', '--id', $p.Id, '--exact', '--source', 'winget', '--accept-source-agreements', '--disable-interactivity')
             $installed = $pre.ExitCode -eq 0
             if ($installed -and $p.NoUpdate) { Write-Ok ((L '{0}: already installed.' '{0}: ya estaba instalado.') -f $p.Name); return }
         }
         if ($installed) { Update-WingetPackage $key $p; return }
-        $base = @('install', '--id', $p.Id, '--exact', '--silent', '--accept-package-agreements', '--accept-source-agreements', '--disable-interactivity')
+        $base = @('install', '--id', $p.Id, '--exact', '--source', 'winget', '--silent', '--accept-package-agreements', '--accept-source-agreements', '--disable-interactivity')
         if ($p.Override) { $base += @('--override', $p.Override) }
         Write-Host ((L '  Installing {0} (winget {1})...' '  Instalando {0} (winget {1})...') -f $p.Name, $p.Id)
         Write-Note (L '  (winget shows its own download bar below; big programs can take several minutes)' '  (winget enseña abajo su barra de descarga; los programas grandes pueden tardar varios minutos)')
@@ -446,7 +448,7 @@ function Install-KermaPackage($key, $p) {
             # algunos paquetes no tienen instalador para todo el equipo: probar el normal
             $r = Invoke-WingetLive $key $base
         }
-        $listed = (Invoke-Native $script:Winget @('list', '--id', $p.Id, '--exact', '--accept-source-agreements', '--disable-interactivity')).ExitCode -eq 0
+        $listed = (Invoke-Native $script:Winget @('list', '--id', $p.Id, '--exact', '--source', 'winget', '--accept-source-agreements', '--disable-interactivity')).ExitCode -eq 0
         $ok = if ($p.Check) { Test-Path -LiteralPath $p.Check } else { $listed }
         if ($ok -or $listed) {
             Write-Ok ((L '{0} installed.' '{0} instalado.') -f $p.Name)

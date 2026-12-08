@@ -2,6 +2,13 @@
 
 Todas las versiones de Kerma PC Setup, de la más reciente a la más antigua. El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y la numeración sigue el [versionado semántico](https://semver.org/lang/es/).
 
+## [5.24.2] - 2026-12-08 - Micro de OBS en el panel, Card Scanner que espera y winget
+
+### Arreglado
+- **El panel ya entiende el estado del micro de OBS.** El PC lo mandaba como una lista en vez de un solo dato, así que el panel decía que no pudo preguntar a OBS y los avisos del micro no saltaban. Solo afectaba a BJ04, la única mesa con la 5.24.
+- **El Card Scanner espera a que su puerto responda.** Antes intentaba conectar una sola vez y, si el scanner aún no estaba listo al encender, se quedaba parado en un error. Ahora la tarea de arranque espera a que abra el puerto COM que lleva su `.bat` y después abre el programa. Si el scanner se desconecta con el programa ya abierto, sigue haciendo falta volver a abrirlo.
+- **winget consulta solo su propio catálogo, no la Tienda.** En BJ04, Stream Deck, OBS y Focusrite no se actualizaron por un certificado que no cuadraba (0x8A15005E).
+
 ## [5.24.1] - 2026-12-03 - Arreglos de las copias de configuración y del panel
 
 ### Arreglado
