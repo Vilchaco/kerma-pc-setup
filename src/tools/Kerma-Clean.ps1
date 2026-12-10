@@ -9,6 +9,12 @@ $ownershipPath = Join-Path $cleanRoot 'installed-packages.json'
 $logPath = Join-Path $cleanRoot 'clean.log'
 $dataRoot = Join-Path $env:ProgramData 'Kerma'
 $script:securePathsValidated = $false
+$script:KermaCleanAllowedPackages = @{
+    'Google.Chrome.EXE' = @{ SetupName = 'Google Chrome'; RegistryName = 'Google Chrome' }
+    'Elgato.StreamDeck' = @{ SetupName = 'Stream Deck'; RegistryName = 'Stream Deck' }
+    'OBSProject.OBSStudio' = @{ SetupName = 'OBS Studio'; RegistryName = 'OBS Studio' }
+    'FocusriteAudioEngineeringLtd.FocusriteControl2' = @{ SetupName = 'Focusrite Control 2 (Scarlett)'; RegistryName = 'Focusrite Control 2' }
+}
 function Write-CleanLog([string]$message) {
     try { Add-Content -LiteralPath $logPath -Value ('{0:u} {1}' -f (Get-Date), $message) -Encoding UTF8 } catch { }
 }
