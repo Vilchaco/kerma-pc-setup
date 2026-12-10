@@ -1,0 +1,35 @@
+# Actualizador por componentes de Sandbox
+
+El piloto se limita a SBX01 (KG-TBL-SBX-01) y al componente Kerma-Status.ps1. Revisa una aprobación cada hora y al iniciar Windows. Solo sustituye el recolector del panel; no corre las fases de Setup ni ejecuta instaladores de programas o drivers. La versión completa publicada en GitHub no se aprueba automáticamente para el piloto.
+
+## Crear y enrolar la clave una sola vez
+
+Un administrador genera una clave RSA de firma en el equipo de mantenimiento. La clave privada permanece en el almacén de certificados de ese usuario y se mantiene bajo custodia. Nunca se publica ni se copia a las mesas.
+
+~~~powershell
+$cert = New-SelfSignedCertificate -Subject 'CN=Kerma Sandbox Component Approval' -CertStoreLocation 'Cert:\CurrentUser\My' -KeyAlgorithm RSA -KeyLength 3072 -HashAlgorithm SHA256 -KeyUsage DigitalSignature -NotAfter (Get-Date).AddYears(5)
+Export-Certificate -Cert $cert -FilePath .\Kerma-Sandbox-Approval.cer
+$cert.Thumbprint
+~~~
+
+Después de instalar Setup en Sandbox 01, copia solo el .cer público al equipo y ejecuta PowerShell como administrador:
+
+~~~powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File 'C:\ProgramData\Kerma\component-updater\Register-SandboxComponentUpdater.ps1' -PublicCertificatePath 'C:\KermaSetup\Kerma-Sandbox-Approval.cer'
+~~~
+
+El enrolamiento valida la identidad SBX01, restringe la carpeta del actualizador a SYSTEM y Administradores y registra la tarea Kerma - Sandbox Component Update. La tarea vuelve a comprobar la identidad y los permisos antes de leer la aprobación.
+
+## Aprobar una versión
+
+La publicación estable de una release no autoriza por sí misma el piloto. En el repositorio de mantenimiento, después de validar la release publicada, firma el manifiesto con la clave privada:
+
+~~~powershell
+.\tools\New-SandboxComponentApproval.ps1 -Version 5.24.3 -CertificateThumbprint '<huella del certificado de firma>'
+~~~
+
+Revisa updates/sandbox/approved.json y approved.sig y envíalos en un PR separado. El merge del PR publica la aprobación central para la mesa enrolada. El script de firma descarga la release exacta, comprueba que sea estable, valida la versión incluida en el paquete y calcula los SHA-256 del ZIP completo y del recolector. La firma RSA-SHA256 cubre la versión, el asset, ambos hashes y la URL exacta de la release.
+
+El verificador rechaza cualquier firma, huella, URL, identidad, versión o hash que no coincida. Extrae una sola ruta fija del ZIP, valida la sintaxis y ejecuta el modo -Print -NoSend antes de sustituir el archivo. El cambio es atómico y guarda una copia anterior. La versión aplicada se registra después del reemplazo, de modo que la siguiente revisión puede terminar una actualización interrumpida.
+
+La clave privada debe mantenerse fuera del repositorio y de las PCs Sandbox. Para rotarla, enrola un certificado público nuevo en la PC y cambia la firma central bajo revisión administrativa.

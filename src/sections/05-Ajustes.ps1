@@ -2,39 +2,116 @@
 #  AJUSTES DEL PC: energia, USB, notificaciones, barra de tareas y red
 # =====================================================================
 
-# Adaptadores con cable: encendido por red, nunca apagados para ahorrar,
-# sin Ethernet de bajo consumo. Las propiedades avanzadas van con
-# -NoRestart (se aplican al reiniciar) para no cortar la red ahora.
+# Adaptadores con cable: sin Ethernet de bajo consumo.
+# Las propiedades avanzadas van con -NoRestart para no cortar la red ahora.
 function Invoke-NetworkTuning {
-    $done = @()
     # sin el ATEM Mini por USB ni adaptadores virtuales: son aparatos, no la red del PC
     $nics = @(Get-NetAdapter -Physical -ErrorAction SilentlyContinue | Where-Object { $_.MediaType -eq '802.3' -and $_.InterfaceDescription -notmatch 'Blackmagic|ATEM|Virtual|Hyper-V|VMware|VirtualBox|TAP-|Bluetooth' })
     foreach ($n in $nics) {
-        try { Set-NetAdapterPowerManagement -Name $n.Name -WakeOnMagicPacket Enabled -ErrorAction Stop } catch { }
-        try { Set-NetAdapterPowerManagement -Name $n.Name -AllowComputerToTurnOffDevice Disabled -ErrorAction Stop } catch { }
-        $props = @{ '*WakeOnMagicPacket' = '1'; '*ModernStandbyWoLMagicPacket' = '1'; '*EEE' = '0'; 'EnableGreenEthernet' = '0' }
+        $props = @{ '*EEE' = '0'; 'EnableGreenEthernet' = '0' }
         foreach ($kw in $props.Keys) {
             if (Get-NetAdapterAdvancedProperty -Name $n.Name -RegistryKeyword $kw -ErrorAction SilentlyContinue) {
                 try { Set-NetAdapterAdvancedProperty -Name $n.Name -RegistryKeyword $kw -RegistryValue $props[$kw] -NoRestart -ErrorAction Stop } catch { }
             }
         }
-        $done += "$($n.Name) (MAC $($n.MacAddress))"
     }
-    try {
-        # inicio rapido apagado: el encendido por red funciona desde apagado
-        Set-ItemProperty -Path 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager\Power' -Name HiberbootEnabled -Value 0 -Type DWord
-    } catch { }
     try {
         Get-NetConnectionProfile -ErrorAction Stop | Where-Object { $_.NetworkCategory -eq 'Public' } |
             ForEach-Object { Set-NetConnectionProfile -InterfaceIndex $_.InterfaceIndex -NetworkCategory Private -ErrorAction Stop }
     } catch { }
-    if ($done.Count) {
-        Write-Ok ((L 'Network: wake-on-LAN on, power saving off for {0}.' 'Red: encendido por red activado y ahorro de energía quitado en {0}.') -f ($done -join ', '))
-        Write-Note (L '  Wake-on-LAN must also be enabled in the BIOS (see the README).' '  El encendido por red también hay que activarlo en la BIOS (ver el README).')
-        Add-Change ((L 'Tuning: wake-on-LAN on ({0})' 'Ajustes: encendido por red ({0})') -f ($done -join ', '))
-    } else {
-        Write-Skip (L 'Network: no wired adapter found.' 'Red: no hay adaptador con cable.')
+}
+
+# Wake-on-LAN es independiente del perfil y de los ajustes opcionales. Configura
+# las propiedades avanzadas cuando el controlador las expone y confirma el estado
+# final con la administración de energía que reporta Windows.
+function Invoke-WakeOnLan {
+    try {
+        $physicalAdapters = @(Get-NetAdapter -Physical -ErrorAction Stop)
+    } catch {
+        Write-Warn ((L 'Wake-on-LAN: Windows could not list network adapters: {0}.' 'Wake-on-LAN: Windows no pudo enumerar los adaptadores de red: {0}.') -f $_.Exception.Message)
+        return
     }
+    $nics = @($physicalAdapters | Where-Object {
+        $_.MediaType -eq '802.3' -and $_.InterfaceDescription -notmatch 'Blackmagic|ATEM|Virtual|Hyper-V|VMware|VirtualBox|TAP-|Bluetooth'
+    })
+    if (-not $nics.Count) {
+        Write-Skip (L 'Wake-on-LAN: no physical Ethernet adapter found.' 'Wake-on-LAN: no se encontró un adaptador Ethernet físico.')
+        return
+    }
+
+    $changedAdapters = @()
+    foreach ($nic in $nics) {
+        $name = "$($nic.Name) (MAC $($nic.MacAddress))"
+        try {
+            $state = Get-NetAdapterPowerManagement -Name $nic.Name -ErrorAction Stop
+        } catch {
+            Write-Warn ((L 'Wake-on-LAN could not be read for {0}: {1}.' 'No se pudo leer Wake-on-LAN en {0}: {1}.') -f $name, $_.Exception.Message)
+            continue
+        }
+
+        $alreadyEnabled = [string]$state.WakeOnMagicPacket -eq 'Enabled'
+        if (-not $alreadyEnabled) {
+            $setError = $null
+            try {
+                Set-NetAdapterPowerManagement -Name $nic.Name -WakeOnMagicPacket Enabled -NoRestart -ErrorAction Stop
+                $changedAdapters += $name
+            } catch {
+                $setError = $_.Exception.Message
+                foreach ($keyword in @('*WakeOnMagicPacket', '*ModernStandbyWoLMagicPacket')) {
+                    $property = Get-NetAdapterAdvancedProperty -Name $nic.Name -RegistryKeyword $keyword -ErrorAction SilentlyContinue
+                    if ($property) {
+                        try {
+                            if ([string]$property.RegistryValue -ne '1') {
+                                Set-NetAdapterAdvancedProperty -Name $nic.Name -RegistryKeyword $keyword -RegistryValue '1' -NoRestart -ErrorAction Stop
+                                if ($changedAdapters -notcontains $name) { $changedAdapters += $name }
+                            }
+                        } catch {
+                            Write-Warn ((L 'Wake-on-LAN setting {0} could not be changed for {1}: {2}.' 'No se pudo cambiar el ajuste {0} de Wake-on-LAN en {1}: {2}.') -f $keyword, $name, $_.Exception.Message)
+                        }
+                    }
+                }
+            }
+            if ($setError) {
+                Write-Note ((L '  Standard adapter setting failed for {0}; Windows advanced properties were used where available.' '  Falló el ajuste estándar del adaptador {0}; se intentaron las propiedades avanzadas disponibles en Windows.') -f $nic.Name)
+            }
+        }
+
+        try {
+            $state = Get-NetAdapterPowerManagement -Name $nic.Name -ErrorAction Stop
+            if ([string]$state.WakeOnMagicPacket -eq 'Enabled') {
+                Write-Ok ((L 'Wake-on-LAN confirmed by Windows for {0}.' 'Wake-on-LAN confirmado por Windows en {0}.') -f $name)
+                if (-not $alreadyEnabled) {
+                    Add-Change ((L 'Wake-on-LAN enabled ({0})' 'Wake-on-LAN habilitado ({0})') -f $name)
+                }
+            } else {
+                $detail = [string]$state.WakeOnMagicPacket
+                Write-Warn ((L 'Wake-on-LAN could not be confirmed for {0}: {1}.' 'No se pudo confirmar Wake-on-LAN en {0}: {1}.') -f $name, $detail)
+            }
+        } catch {
+            Write-Warn ((L 'Wake-on-LAN could not be confirmed for {0}: {1}.' 'No se pudo confirmar Wake-on-LAN en {0}: {1}.') -f $name, $_.Exception.Message)
+        }
+    }
+    if ($changedAdapters.Count) {
+        Write-Note ((L '  Restart Windows to apply updated adapter settings for {0}.' '  Reinicia Windows para aplicar los cambios de adaptador en {0}.') -f ($changedAdapters -join ', '))
+    }
+    try {
+        $powerKey = 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager\Power'
+        $powerSettings = Get-ItemProperty -LiteralPath $powerKey -ErrorAction Stop
+        $fastStartupProperty = $powerSettings.PSObject.Properties['HiberbootEnabled']
+        $fastStartup = if ($fastStartupProperty) { $fastStartupProperty.Value } else { $null }
+        if ($fastStartup -ne 0) {
+            Set-ItemProperty -LiteralPath $powerKey -Name HiberbootEnabled -Value 0 -Type DWord -ErrorAction Stop
+            $fastStartup = (Get-ItemProperty -LiteralPath $powerKey -Name HiberbootEnabled -ErrorAction Stop).HiberbootEnabled
+        }
+        if ($fastStartup -eq 0) {
+            Write-Note (L '  Fast Startup is disabled to support Wake-on-LAN after shutdown.' '  Inicio rápido está desactivado para permitir Wake-on-LAN después del apagado.')
+        } else {
+            Write-Warn (L 'Wake-on-LAN: Windows did not confirm Fast Startup is disabled.' 'Wake-on-LAN: Windows no confirmó que Inicio rápido esté desactivado.')
+        }
+    } catch {
+        Write-Warn ((L 'Wake-on-LAN: could not disable or verify Fast Startup: {0}.' 'Wake-on-LAN: no se pudo desactivar o verificar Inicio rápido: {0}.') -f $_.Exception.Message)
+    }
+    Write-Note (L '  Wake-on-LAN must also be enabled in BIOS/UEFI.' '  Wake-on-LAN también debe habilitarse en BIOS/UEFI.')
 }
 
 function Set-TaskbarClean {
@@ -73,7 +150,7 @@ function Invoke-PcTuning($pc) {
     Write-Host (L '  - USB devices are never suspended (avoids Stream Deck / Scarlett dropouts)' '  - Los USB nunca se suspenden (evita cortes de la Stream Deck y la Scarlett)')
     Write-Host (L '  - Windows notifications and the screen saver are turned off' '  - Sin notificaciones de Windows ni salvapantallas')
     Write-Host (L '  - Taskbar: no search box, Task view, Widgets or Resume' '  - Barra de tareas sin búsqueda, Vista de tareas, Widgets ni Reanudar')
-    Write-Host (L '  - Wired network: wake-on-LAN on, never powered off, no energy-efficient Ethernet' '  - Red con cable: encendido por red, nunca se apaga, sin Ethernet de bajo consumo')
+    Write-Host (L '  - Wired network: no energy-efficient Ethernet' '  - Red con cable: sin Ethernet de bajo consumo')
     Write-Host ''
     if (-not (Ask-YesNo (L '  Apply these settings?' '  ¿Aplicar estos ajustes?') ([bool]$Prof.Tuning))) { Write-Skip (L 'PC settings left unchanged.' 'Ajustes del PC sin cambios.'); return }
 

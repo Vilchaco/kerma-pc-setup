@@ -21,7 +21,7 @@ function Get-StatusConfig($pc) {
         $proc = if ($path -match '\.exe$') { [IO.Path]::GetFileNameWithoutExtension($path) } else { '' }
         $task = if ($a.SelfStarts) { '' } else { "$hostName - $($a.Name) Startup" }
         if ($k -eq 'Scanner') {
-            $scannerTask = Get-ScheduledTask -TaskPath '\' -TaskName 'Datalogic Matrix120 Keyboard Wedge' -ErrorAction SilentlyContinue
+            $scannerTask = Get-ScheduledTask -TaskPath '\\' -TaskName 'Datalogic Matrix120 Keyboard Wedge' -ErrorAction SilentlyContinue
             if ($scannerTask) {
                 $path = [string]$scannerTask.Actions[0].Execute
                 $proc = 'Datalogic-Launcher'
@@ -73,6 +73,68 @@ function Send-SetupLog([string]$key) {
     Write-Host ((L '  Log uploaded to the status panel ({0}).' '  Log subido al panel de estado ({0}).') -f $key) -ForegroundColor Green
 }
 
+
+function Install-SandboxComponentUpdater($pc, [string]$dataDir) {
+    if ($pc.Key -ne 'SBX01' -or $pc.Game -ne 'sandbox' -or $pc.Profile -ne 'Table') { return }
+    try {
+        $parent = Get-Item -LiteralPath $dataDir -Force -ErrorAction Stop
+        if ($parent.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'The Kerma data folder is a reparse point.' }
+        $parentAcl = Get-Acl -LiteralPath $dataDir -ErrorAction Stop
+        $trustedSids = @('S-1-5-18', 'S-1-5-32-544')
+        $trustedSids += @(Get-LocalGroupMember -SID 'S-1-5-32-544' -ErrorAction Stop | ForEach-Object { $_.SID.Value })
+        $ownerSid = (New-Object Security.Principal.NTAccount($parentAcl.Owner)).Translate([Security.Principal.SecurityIdentifier]).Value
+        if ($trustedSids -notcontains $ownerSid) { throw 'The Kerma data folder is not owned by an administrator or SYSTEM.' }
+        $writeRights = [Security.AccessControl.FileSystemRights]::WriteData -bor [Security.AccessControl.FileSystemRights]::AppendData -bor [Security.AccessControl.FileSystemRights]::WriteAttributes -bor [Security.AccessControl.FileSystemRights]::WriteExtendedAttributes -bor [Security.AccessControl.FileSystemRights]::CreateFiles -bor [Security.AccessControl.FileSystemRights]::CreateDirectories -bor [Security.AccessControl.FileSystemRights]::Delete -bor [Security.AccessControl.FileSystemRights]::DeleteSubdirectoriesAndFiles -bor [Security.AccessControl.FileSystemRights]::ChangePermissions -bor [Security.AccessControl.FileSystemRights]::TakeOwnership
+        foreach ($rule in $parentAcl.Access) {
+            if ($rule.AccessControlType -ne [Security.AccessControl.AccessControlType]::Allow) { continue }
+            $sid = $rule.IdentityReference.Translate([Security.Principal.SecurityIdentifier]).Value
+            if ($trustedSids -notcontains $sid -and ([Security.AccessControl.FileSystemRights]$rule.FileSystemRights -band $writeRights)) {
+                throw 'The Kerma data folder grants write access outside Administrators and SYSTEM.'
+            }
+        }
+
+        $source = Join-Path $Root 'tools'
+        $base = Join-Path $dataDir 'component-updater'
+        if (-not (Test-Path -LiteralPath $base)) { New-Item -ItemType Directory -Path $base -ErrorAction Stop | Out-Null }
+        $existing = Get-Item -LiteralPath $base -Force -ErrorAction Stop
+        if ($existing.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'The component updater folder is a reparse point.' }
+        $security = New-Object Security.AccessControl.DirectorySecurity
+        $security.SetAccessRuleProtection($true, $false)
+        $administrators = New-Object Security.Principal.SecurityIdentifier('S-1-5-32-544')
+        $system = New-Object Security.Principal.SecurityIdentifier('S-1-5-18')
+        $security.SetOwner($administrators)
+        foreach ($sid in @($system, $administrators)) {
+            $security.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule($sid, 'FullControl', 'ContainerInherit,ObjectInherit', 'None', 'Allow')))
+        }
+        Set-Acl -LiteralPath $base -AclObject $security -ErrorAction Stop
+
+        foreach ($name in @('SandboxComponentUpdater.ps1', 'Register-SandboxComponentUpdater.ps1')) {
+            $destination = Join-Path $base $name
+            if (Test-Path -LiteralPath $destination) {
+                $item = Get-Item -LiteralPath $destination -Force
+                if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw ('Updater script is a reparse point: ' + $name) }
+            }
+        }
+        Copy-Item -LiteralPath (Join-Path $source 'SandboxComponentUpdater.ps1') -Destination (Join-Path $base 'SandboxComponentUpdater.ps1') -Force -ErrorAction Stop
+        Copy-Item -LiteralPath (Join-Path $source 'Register-SandboxComponentUpdater.ps1') -Destination (Join-Path $base 'Register-SandboxComponentUpdater.ps1') -Force -ErrorAction Stop
+
+        $trustFile = Join-Path $base 'trust.json'
+        $certFile = Join-Path $base 'approval.cer'
+        if (-not (Test-Path -LiteralPath $trustFile) -or -not (Test-Path -LiteralPath $certFile)) {
+            Write-Note (L '  Sandbox component updater is prepared but not enrolled. An administrator must enroll the approval certificate once.' '  El actualizador por componentes de Sandbox quedó preparado, pero falta enrolarlo. Un administrador debe agregar el certificado de aprobación una vez.')
+            Write-Note (L '  Enrollment script: C:\ProgramData\Kerma\component-updater\Register-SandboxComponentUpdater.ps1' '  Script de enrolamiento: C:\ProgramData\Kerma\component-updater\Register-SandboxComponentUpdater.ps1')
+            return
+        }
+        $task = Get-ScheduledTask -TaskPath '\' -TaskName 'Kerma - Sandbox Component Update' -ErrorAction SilentlyContinue
+        if ($task) {
+            Write-Ok (L 'Sandbox approved component updater is scheduled hourly.' 'Actualizador de componentes aprobados de Sandbox programado cada hora.')
+        } else {
+            Write-Note (L '  Approval key is enrolled, but its scheduled task is missing. Re-run the enrollment script as Administrator.' '  La clave de aprobación está enrolada, pero falta la tarea. Vuelve a ejecutar el script de enrolamiento como administrador.')
+        }
+    } catch {
+        Write-Warn ((L 'Sandbox component updater could not be prepared: {0}' 'No se pudo preparar el actualizador de componentes de Sandbox: {0}') -f $_.Exception.Message)
+    }
+}
 function Test-PanelRegistered { return (Test-Path -LiteralPath (Join-Path $env:ProgramData 'Kerma\status.key')) }
 
 function Install-CpuTemperatureProvider {
@@ -175,6 +237,9 @@ function Invoke-StatusPanel($pc) {
     $triggers = @((New-ScheduledTaskTrigger -AtStartup), (New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(1) -RepetitionInterval (New-TimeSpan -Minutes 5)))
     $err = Register-SystemTask $taskName $collector $triggers 3 @(, @('/sc', 'minute', '/mo', '5'))
     if ($err) { Write-Fail ((L 'Status task NOT created: {0}' 'La tarea del panel NO se creó: {0}') -f $err); return }
+    if ($pc.Key -eq 'SBX01' -and $pc.Game -eq 'sandbox' -and $pc.Profile -eq 'Table') {
+        Install-SandboxComponentUpdater $pc $dir
+    }
 
     # ---- primer informe ya
     try {

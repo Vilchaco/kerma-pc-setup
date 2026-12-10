@@ -297,6 +297,7 @@ function Get-CleanPlan {
                 @{ Name='CPU temperature provider and LibreHardwareMonitor'; Path='C:\Program Files\Kerma-LibreHardwareMonitor-0.9.6'; Type='Directory'; Marker='LibreHardwareMonitorLib.dll' },
         @{ Name='Datalogic scanner bridge'; Path=(Join-Path $env:LOCALAPPDATA 'Kerma\Datalogic v2'); Type='Directory' },
         @{ Name='Kerma Remote'; Path=(Join-Path $env:ProgramData 'Kerma\remote'); Type='Directory' },
+        @{ Name='Sandbox component updater'; Path=(Join-Path $env:ProgramData 'Kerma\component-updater'); Type='Directory' },
         @{ Name='Scarlett agent'; Path='C:\ProgramData\KermaGames\ScarlettReset'; Type='Directory'; Marker='Kerma-ScarlettAgent.ps1' }
     )
     foreach ($f in $files) {
@@ -324,6 +325,7 @@ function Get-CleanPlan {
         @{ Name='Kerma - Time Sync'; Fragment=(Join-Path $env:ProgramData 'Kerma\Kerma-TimeSync.ps1'); Label='Kerma - Time Sync task' },
         @{ Name='Kerma - Time Sync (daily)'; Fragment=(Join-Path $env:ProgramData 'Kerma\Kerma-TimeSync.ps1'); Label='Kerma - Time Sync (daily) task' },
         @{ Name='Kerma - Remote'; Fragment=(Join-Path $env:ProgramData 'Kerma\remote\KermaRemote.ps1'); Label='Kerma - Remote task' },
+        @{ Name='Kerma - Sandbox Component Update'; Fragment=(Join-Path $env:ProgramData 'Kerma\component-updater\SandboxComponentUpdater.ps1'); Label='Sandbox component updater task' },
         @{ Name='Kerma Games Scarlett Solo Reset Agent'; Fragment='C:\ProgramData\KermaGames\ScarlettReset\Kerma-ScarlettAgent.ps1'; Label='Scarlett reset agent task' },
         @{ Name='Datalogic Matrix120 Keyboard Wedge'; Fragment=(Join-Path $env:LOCALAPPDATA 'Kerma\Datalogic v2\Datalogic-Launcher.exe'); Label='Datalogic scanner task' }
     )
@@ -453,6 +455,7 @@ function Invoke-KermaClean {
                 (Join-Path $env:ProgramData 'Kerma\status.key') { $dependentTasks = @('Kerma - Status') }
                 (Join-Path $env:ProgramData 'Kerma\Kerma-TimeSync.ps1') { $dependentTasks = @('Kerma - Time Sync', 'Kerma - Time Sync (daily)') }
                 (Join-Path $env:ProgramData 'Kerma\remote') { $dependentTasks = @('Kerma - Remote') }
+                (Join-Path $env:ProgramData 'Kerma\component-updater') { $dependentTasks = @('Kerma - Sandbox Component Update') }
                 'C:\ProgramData\KermaGames\ScarlettReset' { $dependentTasks = @('Kerma Games Scarlett Solo Reset Agent') }
                 (Join-Path $env:LOCALAPPDATA 'Kerma\Datalogic v2') { $dependentTasks = @('Datalogic Matrix120 Keyboard Wedge', 'KG-TBL-SBX-01 - Card Scanner Startup') }
                 'C:\Program Files\Kerma-LibreHardwareMonitor-0.9.6' { $dependentTasks = @('Kerma - Status') }

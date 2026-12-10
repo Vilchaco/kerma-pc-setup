@@ -1,4 +1,4 @@
-# Sandbox-only clean tool. The ownership ledger is written only for verified fresh installs.
+﻿# Sandbox-only clean tool. The ownership ledger is written only for verified fresh installs.
 $script:KermaCleanAllowedPackages = @{
     'Google.Chrome.EXE' = @{ SetupName = 'Google Chrome'; RegistryName = 'Google Chrome'; RegistryPattern = '^Google Chrome$' }
     'Elgato.StreamDeck' = @{ SetupName = 'Stream Deck'; RegistryName = 'Stream Deck'; RegistryPattern = '^(?:Stream Deck|Elgato Stream Deck)$'; Publishers = @('Corsair Memory, Inc.') }

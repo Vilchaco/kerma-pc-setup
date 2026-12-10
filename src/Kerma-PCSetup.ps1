@@ -56,7 +56,6 @@ $State = @{ UserRenamed = $false; HostRenamed = $false; RenameWanted = $false; N
 $Secrets = @{ RustDesk = $RustDeskPassword; PanelPin = $PanelPin; RemoteKey = $RemoteKey }
 $Secrets.ScarlettInvitation = $env:KERMA_MCR_SCARLETT_INVITATION
 $Auto = [bool]$Unattended -or $Mode -eq 'Auto'
-$script:KeepRemoteAccess = [bool]$KeepRemoteAccess
 $script:Lang = if ($Lang) { $Lang } else { 'es' }
 
 . (Join-Path $Root 'lib\Comun.ps1')
@@ -173,7 +172,6 @@ try {
     if ($KeepRemoteAccess) {
         if ($selected.Key -ne 'SBX01' -or $PC -ine 'SBX01') { throw (L '-KeepRemoteAccess is limited to an explicit -PC SBX01 run.' '-KeepRemoteAccess solo se permite indicando explícitamente -PC SBX01.') }
         if ($Mode -ne 'Manual' -or $Unattended -or $Restart -or $Check) { throw (L '-KeepRemoteAccess requires -Mode Manual and cannot be combined with -Unattended, -Restart or -Check.' '-KeepRemoteAccess requiere -Mode Manual y no se combina con -Unattended, -Restart ni -Check.') }
-        $script:KeepRemoteAccess = $true
     }
     $script:Prof = $Profiles[$selected.Profile]
     $script:SandboxCleanMode = ($selected.Key -eq 'SBX01' -and $selected.Game -eq 'sandbox' -and $selected.Profile -eq 'Table')
@@ -238,6 +236,8 @@ try {
     if ($KeepRemoteAccess) { Write-Skip (L 'PC / network tuning held unchanged to protect the remote session.' 'Los ajustes del PC y la red quedan sin cambios para proteger la sesión remota.') }
     else { Invoke-Step 'Invoke-PcTuning' $selected }
     Invoke-Step 'Invoke-RemoveJunk' $selected
+    if ($KeepRemoteAccess) { Write-Skip (L 'Wake-on-LAN held unchanged to protect the remote session.' 'Wake-on-LAN queda sin cambios para proteger la sesión remota.') }
+    else { Invoke-Step 'Invoke-WakeOnLan' $selected }
     Write-Phase (L 'PHASE 3 - PROGRAMS' 'FASE 3 - PROGRAMAS')
     Invoke-Step 'Invoke-InstallPrograms' $selected
     Write-Phase (L 'PHASE 4 - CONFIGURATION' 'FASE 4 - CONFIGURACIÓN')
