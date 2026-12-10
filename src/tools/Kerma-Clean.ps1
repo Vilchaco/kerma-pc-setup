@@ -249,6 +249,33 @@ function Get-CleanTask([string]$name, [string]$expectedFragment) {
     if (-not ($isScriptAction -or $isDirectAction -or $isEncodedStartupAction)) { return $null }
     return $task
 }
+function Get-VerifiedObsProcesses {
+    $approvedExecutables = @(
+        [IO.Path]::GetFullPath('C:\Program Files\obs-studio\bin\64bit\obs64.exe'),
+        [IO.Path]::GetFullPath('C:\Program Files (x86)\obs-studio\bin\64bit\obs64.exe')
+    )
+    $verified = @()
+    $unverified = $false
+    foreach ($process in @(Get-Process -Name 'obs64' -ErrorAction SilentlyContinue)) {
+        try {
+            $imagePath = [IO.Path]::GetFullPath([string]$process.MainModule.FileName)
+            if ($approvedExecutables -icontains $imagePath) { $verified += $process }
+            else { $unverified = $true }
+        } catch { $unverified = $true }
+    }
+    return [pscustomobject]@{ Processes = @($verified); HasUnverifiedProcess = $unverified }
+}
+function Close-VerifiedObsGracefully($processes) {
+    $allClosed = $true
+    foreach ($process in @($processes)) {
+        try {
+            if ($process.HasExited) { continue }
+            if (-not $process.CloseMainWindow()) { $allClosed = $false; continue }
+            if (-not $process.WaitForExit(15000)) { $allClosed = $false }
+        } catch { $allClosed = $false }
+    }
+    return $allClosed
+}
 function Get-CleanPlan {
     $plan = @()
     $ledger = if (Test-Path -LiteralPath $ownershipPath -PathType Leaf) { @(Get-Content -LiteralPath $ownershipPath -Raw | ConvertFrom-Json) } else { @() }
@@ -328,11 +355,44 @@ function Invoke-KermaClean {
     }
     $confirmation = Read-Host 'Type CLEAN SBX01 to continue'
     if ($confirmation -cne 'CLEAN SBX01') { Write-Host 'Cleanup cancelled.'; return }
+    $obsState = Get-VerifiedObsProcesses
+    $obsCleanupAllowed = (-not $obsState.HasUnverifiedProcess -and @($obsState.Processes).Count -eq 0)
+    if ($obsState.HasUnverifiedProcess) {
+        Write-Warning 'OBS is running but its executable path could not be verified. OBS files and app will be left for a safe retry.'
+        Write-CleanLog 'OBS cleanup skipped: a running obs64 process did not match an approved executable path.'
+    } elseif (@($obsState.Processes).Count -gt 0) {
+        $obsConsent = Read-Host 'OBS is running from its verified install path. Type CLOSE OBS SBX01 to request a graceful close (no forced termination)'
+        if ($obsConsent -ceq 'CLOSE OBS SBX01') {
+            $obsCleanupAllowed = Close-VerifiedObsGracefully $obsState.Processes
+            if (-not $obsCleanupAllowed) {
+                Write-Warning 'OBS did not close within 15 seconds. Its files and app will be left for a safe retry.'
+                Write-CleanLog 'OBS cleanup skipped: verified OBS did not close gracefully within 15 seconds.'
+            }
+        } else {
+            Write-Warning 'OBS was not closed. Its files and app will be left for a safe retry.'
+            Write-CleanLog 'OBS cleanup skipped: graceful close was not confirmed.'
+        }
+    }
     $wingetCommand = Get-Command winget.exe -ErrorAction SilentlyContinue
     $wingetExe = if ($wingetCommand) { $wingetCommand.Source } else { Join-Path $env:LOCALAPPDATA 'Microsoft\WindowsApps\winget.exe' }
     $ledger = if (Test-Path -LiteralPath $ownershipPath -PathType Leaf) { @(Get-Content -LiteralPath $ownershipPath -Raw | ConvertFrom-Json) } else { @() }
     $failures = 0
     foreach ($item in $plan) {
+        try {
+        $isObsComponent = ($item.Name -eq 'atkAudio OBS plugin' -or $item.Name -eq 'Alt Denoiser VST3' -or ($item.Type -eq 'App' -and $item.PackageId -eq 'OBSProject.OBSStudio'))
+        if ($isObsComponent -and $obsCleanupAllowed) {
+            $currentObsState = Get-VerifiedObsProcesses
+            if ($currentObsState.HasUnverifiedProcess -or @($currentObsState.Processes).Count -gt 0) {
+                $obsCleanupAllowed = $false
+                Write-CleanLog ('Skipped OBS component because OBS started again or could not be verified: ' + $item.Name)
+            }
+        }
+        if ($isObsComponent -and -not $obsCleanupAllowed) {
+            $failures++
+            Write-CleanLog ('Skipped OBS component because OBS may still be using it: ' + $item.Name)
+            Write-Warning ('Kept ' + $item.Name + ': close OBS and rerun cleanup to retry.')
+            continue
+        }
         if ($item.Type -eq 'App') {
             $entry = $item.Entry
             $id = [string]$item.PackageId
@@ -379,8 +439,12 @@ function Invoke-KermaClean {
             Write-Host ('Removed ' + $item.Name)
             continue
         }
-        if ($item.Type -eq 'Manual') { $failures++; Write-Warning $item.Name; continue }
-        if ($item.Type -eq 'Manual') { $failures++; Write-Warning $item.Name; continue }
+        if ($item.Type -eq 'Manual') {
+            $failures++
+            Write-CleanLog ('Manual removal required: ' + $item.Name)
+            Write-Warning $item.Name
+            continue
+        }
         if ($item.Type -eq 'Directory' -or $item.Type -eq 'File') {
             if (-not (Test-NoReparseChildren $item.Path)) { continue }
             $dependentTasks = @()
@@ -404,6 +468,13 @@ function Invoke-KermaClean {
             Remove-Item -LiteralPath $item.Path -Recurse:($item.Type -eq 'Directory') -Force -ErrorAction Stop
             Write-CleanLog ('Removed component path: ' + $item.Path)
             Write-Host ('Removed ' + $item.Name)
+            continue
+        }
+        } catch {
+            $failures++
+            $message = $_.Exception.Message
+            Write-CleanLog ('Failed item [' + $item.Type + '] ' + $item.Name + ': ' + $message)
+            Write-Warning ('Could not remove ' + $item.Name + ': ' + $message + ' Removal was not confirmed; cleanup will continue with other items and can be rerun.')
             continue
         }
     }
