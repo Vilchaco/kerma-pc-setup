@@ -155,38 +155,125 @@ function Test-WinGetMachinePackage([string]$wingetExe, [string]$packageId) {
         return 'Unknown'
     }
 }
-function Test-KermaStatusTask {
-    $task = Get-ScheduledTask -TaskPath '\' -TaskName 'Kerma - Status' -ErrorAction SilentlyContinue
-    if (-not $task) { return $false }
+function Test-NoReparseChildren([string]$path) {
+    if (-not (Test-Path -LiteralPath $path)) { return $false }
+    $target = [IO.Path]::GetFullPath($path)
+    $current = $target
+    while ($current) {
+        $ancestor = Get-Item -LiteralPath $current -Force -ErrorAction Stop
+        if ($ancestor.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw ('Refusing path with reparse-point ancestor: ' + $current) }
+        $parent = Split-Path -Path $current -Parent
+        if (-not $parent -or $parent -eq $current) { break }
+        $current = $parent
+    }
+    $root = Get-Item -LiteralPath $target -Force -ErrorAction Stop
+    if ($root.PSIsContainer) {
+        $pending = New-Object 'System.Collections.Generic.Stack[string]'
+        $pending.Push($target)
+        while ($pending.Count) {
+            $directory = $pending.Pop()
+            foreach ($child in @(Get-ChildItem -LiteralPath $directory -Force -ErrorAction Stop)) {
+                if ($child.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw ('Refusing tree containing reparse point: ' + $child.FullName) }
+                if ($child.PSIsContainer) { $pending.Push($child.FullName) }
+            }
+        }
+    }
+    return $true
+}
+function Get-CleanTask([string]$name, [string]$expectedFragment) {
+    $task = Get-ScheduledTask -TaskPath '\' -TaskName $name -ErrorAction SilentlyContinue
+    if (-not $task) { return $null }
     $actions = @($task.Actions)
-    if ($actions.Count -ne 1) { return $false }
-    $expected = Join-Path $env:ProgramData 'Kerma\Kerma-Status.ps1'
-    $arguments = ([string]$actions[0].Arguments -replace '"', '').Trim()
-    $expectedArguments = '-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File ' + $expected
-    return ([IO.Path]::GetFileName([string]$actions[0].Execute) -ieq 'powershell.exe' -and
-        $arguments -ieq $expectedArguments -and (Test-Path -LiteralPath $expected -PathType Leaf))
+    if ($actions.Count -ne 1) { return $null }
+    $execute = ([string]$actions[0].Execute).Trim().Trim('"').Replace('/', '\')
+    $arguments = ([string]$actions[0].Arguments).Replace('/', '\')
+    $expected = [string]$expectedFragment
+    $escaped = [regex]::Escape($expected)
+    $pathToken = '(?i)(?:^|[\s"''])' + $escaped + '(?=$|[\s"''])'
+    $fileArgument = '(?i)(?:^|\s)-File\s+"?' + $escaped + '"?(?=\s|$)'
+    $isScriptAction = ([IO.Path]::GetFileName($execute) -ieq 'powershell.exe') -and ($arguments -match $fileArgument)
+    $isDirectAction = $execute -ieq $expected
+    $isEncodedStartupAction = ($execute -ieq 'conhost.exe' -or [IO.Path]::GetFileName($execute) -ieq 'cmd.exe') -and ($arguments -match $pathToken)
+    if (-not ($isScriptAction -or $isDirectAction -or $isEncodedStartupAction)) { return $null }
+    return $task
 }
 function Get-CleanPlan {
     $plan = @()
-    $ledger = if (Test-Path -LiteralPath $ownershipPath -PathType Leaf) { Get-Content -LiteralPath $ownershipPath -Raw | ConvertFrom-Json } else { @() }
-    foreach ($entry in @($ledger)) {
-        if (-not $script:KermaCleanAllowedPackages.ContainsKey([string]$entry.packageId) -or $entry.scope -ne 'machine') { continue }
-        if (Test-OwnedAppStillMatches $entry) { $plan += [pscustomobject]@{ Type = 'App'; Name = $script:KermaCleanAllowedPackages[[string]$entry.packageId].RegistryName; Entry = $entry } }
+    $ledger = if (Test-Path -LiteralPath $ownershipPath -PathType Leaf) { @(Get-Content -LiteralPath $ownershipPath -Raw | ConvertFrom-Json) } else { @() }
+    $ownedIds = @($ledger | ForEach-Object { [string]$_.packageId })
+    foreach ($id in $script:KermaCleanAllowedPackages.Keys) {
+        $expected = $script:KermaCleanAllowedPackages[$id]
+        $registered = @(Get-KermaUninstallEntries | Where-Object { $_.displayName -ceq $expected.RegistryName })
+        $wingetExe = if (Get-Command winget.exe -ErrorAction SilentlyContinue) { (Get-Command winget.exe).Source } else { Join-Path $env:LOCALAPPDATA 'Microsoft\WindowsApps\winget.exe' }
+        $packageState = Test-WinGetMachinePackage $wingetExe $id
+        if ($packageState -eq 'Unknown') { Write-Warning ('Could not verify WinGet state for ' + $id + '; it will not be removed.') }
+        if ($packageState -eq 'Present' -and $registered.Count -ne 1) { Write-Warning ('Found ' + $id + ' but its uninstall registration is missing or ambiguous; it will not be removed.') }
+        if ($registered.Count -eq 1 -and $packageState -eq 'Present') {
+            $plan += [pscustomobject]@{ Type='App'; Name=$expected.RegistryName; Entry=($ledger | Where-Object packageId -CEQ $id | Select-Object -First 1); PackageId=$id; Legacy=($ownedIds -notcontains $id) }
+        }
     }
-    if (Test-KermaStatusTask) {
-        $plan += [pscustomobject]@{ Type = 'Status'; Name = 'Kerma status collector task and script'; Entry = $null }
+    $files = @(
+        @{ Name='HDMI Mirror'; Path='C:\Kerma\HdmiMirror'; Marker='.kerma-version-HdmiMirror'; Type='Directory' },
+        @{ Name='atkAudio OBS plugin'; Path=(Join-Path $env:ProgramData 'obs-studio\plugins\atkaudio-pluginforobs'); Type='Directory' },
+                @{ Name='CPU temperature provider and LibreHardwareMonitor'; Path='C:\Program Files\Kerma-LibreHardwareMonitor-0.9.6'; Type='Directory'; Marker='LibreHardwareMonitorLib.dll' },
+        @{ Name='Datalogic scanner bridge'; Path=(Join-Path $env:LOCALAPPDATA 'Kerma\Datalogic v2'); Type='Directory' },
+        @{ Name='Kerma Remote'; Path=(Join-Path $env:ProgramData 'Kerma\remote'); Type='Directory' },
+        @{ Name='Scarlett agent'; Path='C:\ProgramData\KermaGames\ScarlettReset'; Type='Directory'; Marker='Kerma-ScarlettAgent.ps1' }
+    )
+    foreach ($f in $files) {
+        if (-not (Test-Path -LiteralPath $f.Path)) { continue }
+        if ($f.Marker -and -not (Test-Path -LiteralPath (Join-Path $f.Path $f.Marker) -PathType Leaf)) { continue }
+        if (Test-NoReparseChildren $f.Path) { $plan += [pscustomobject]@{ Type='Directory'; Name=$f.Name; Path=$f.Path; Entry=$null; Legacy=$false } }
+    }
+    $singleFiles = @(
+        @{ Name='Alt Denoiser VST3'; Path='C:\Program Files\Common Files\VST3\Alt-Denoiser.vst3' },
+        @{ Name='Status collector'; Path=(Join-Path $env:ProgramData 'Kerma\Kerma-Status.ps1') },
+        @{ Name='Scarlett reset helper'; Path=(Join-Path $env:ProgramData 'Kerma\Kerma-ScarlettReset.ps1') },
+        @{ Name='Status panel key'; Path=(Join-Path $env:ProgramData 'Kerma\status.key') },
+        @{ Name='Time sync helper'; Path=(Join-Path $env:ProgramData 'Kerma\Kerma-TimeSync.ps1') },
+        @{ Name='Stream Deck startup file'; Path='C:\KermaStartup\KG-TBL-SBX-01\02_streamdeck.bat' },
+        @{ Name='HDMI Mirror startup file'; Path='C:\KermaStartup\KG-TBL-SBX-01\04_hdmimirror.bat' },
+        @{ Name='OBS startup file'; Path='C:\KermaStartup\KG-TBL-SBX-01\05_obs.bat' },
+        @{ Name='Scanner startup file'; Path='C:\KermaStartup\KG-TBL-SBX-01\01_scanner.bat' }
+    )
+    foreach ($f in $singleFiles) { if (Test-Path -LiteralPath $f.Path -PathType Leaf) { $plan += [pscustomobject]@{ Type='File'; Name=$f.Name; Path=$f.Path; Entry=$null; Legacy=$false } } }
+    $pawnIoService = Get-CimInstance -ClassName Win32_SystemDriver -Filter "Name = 'PawnIO'" -ErrorAction SilentlyContinue
+    $pawnIoRegistration = Test-Path -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\PawnIO'
+    if ($pawnIoService -or $pawnIoRegistration) { $plan += [pscustomobject]@{ Type='Manual'; Name='PawnIO driver: requiere desinstalación manual del fabricante'; Entry=$null; Legacy=$false } }
+    $tasks = @(
+        @{ Name='Kerma - Status'; Fragment=(Join-Path $env:ProgramData 'Kerma\Kerma-Status.ps1'); Label='Kerma - Status task' },
+        @{ Name='Kerma - Time Sync'; Fragment=(Join-Path $env:ProgramData 'Kerma\Kerma-TimeSync.ps1'); Label='Kerma - Time Sync task' },
+        @{ Name='Kerma - Time Sync (daily)'; Fragment=(Join-Path $env:ProgramData 'Kerma\Kerma-TimeSync.ps1'); Label='Kerma - Time Sync (daily) task' },
+        @{ Name='Kerma - Remote'; Fragment=(Join-Path $env:ProgramData 'Kerma\remote\KermaRemote.ps1'); Label='Kerma - Remote task' },
+        @{ Name='Kerma Games Scarlett Solo Reset Agent'; Fragment='C:\ProgramData\KermaGames\ScarlettReset\Kerma-ScarlettAgent.ps1'; Label='Scarlett reset agent task' },
+        @{ Name='Datalogic Matrix120 Keyboard Wedge'; Fragment=(Join-Path $env:LOCALAPPDATA 'Kerma\Datalogic v2\Datalogic-Launcher.exe'); Label='Datalogic scanner task' }
+    )
+    foreach ($t in $tasks) { if (Get-CleanTask $t.Name $t.Fragment) { $plan += [pscustomobject]@{ Type='Task'; Name=$t.Label; TaskName=$t.Name; Fragment=$t.Fragment; Entry=$null; Legacy=$false } } }
+    foreach ($name in @('Card Scanner','StreamDeck','HDMI Mirror','OBS')) {
+        $taskName = "KG-TBL-SBX-01 - $name Startup"
+        $frag="C:\KermaStartup\KG-TBL-SBX-01\"
+        if ($name -eq 'Card Scanner') { $frag += '01_scanner.bat' } elseif ($name -eq 'StreamDeck') { $frag += '02_streamdeck.bat' } elseif ($name -eq 'HDMI Mirror') { $frag += '04_hdmimirror.bat' } elseif ($name -eq 'OBS') { $frag += '05_obs.bat' }
+        if (Get-CleanTask $taskName $frag) { $plan += [pscustomobject]@{ Type='Task'; Name="$name startup task"; TaskName=$taskName; Fragment=$frag; Entry=$null; Legacy=$false } }
     }
     return @($plan)
 }
 function Invoke-KermaClean {
     Test-CleanPassword
-    $plan = @(Get-CleanPlan | Sort-Object @{ Expression = { if ($_.Type -eq 'Status') { 0 } else { 1 } } })
+    $plan = @(Get-CleanPlan | Sort-Object @{ Expression = { if ($_.Type -eq 'Task') { 0 } elseif ($_.Type -eq 'App') { 2 } else { 1 } } })
     if (-not $plan.Count) { Write-Host 'No eligible Kerma-owned components were found.'; return }
     Write-Host ''
     Write-Host 'Sandbox cleanup will remove the following items:'
-    foreach ($item in $plan) { Write-Host ('  - ' + $item.Name) }
-    Write-Host 'RustDesk, Kerma Remote, the Scarlett agent, network settings, panel key, setup logs and user data are kept.'
-    Write-Host ''
+    foreach ($item in $plan) {
+        $suffix = if ($item.Type -eq 'App' -and $item.Legacy) { ' [sin registro de instalación de Kerma Setup]' } else { '' }
+        Write-Host ('  - ' + $item.Name + $suffix)
+    }
+    Write-Host 'Se conservan RustDesk, Dealer App, configuración de red/firewall, identidad SBX01, contraseña de limpieza y sus evidencias.'
+    Write-Host 'Kerma Remote, agente Scarlett, monitor de CPU, componentes de OBS, escáner, tareas y programas listados sí se eliminan.'
+    $legacy = @($plan | Where-Object { $_.Type -eq 'App' -and $_.Legacy })
+    if ($legacy.Count) {
+        $legacyConsent = Read-Host 'Los elementos [sin registro] solo se desinstalan con autorización adicional. Escribe QUITAR APPS SBX01'
+        if ($legacyConsent -cne 'QUITAR APPS SBX01') { Write-Host 'Limpieza cancelada: no se autorizó desinstalar apps sin registro.'; return }
+    }
     $confirmation = Read-Host 'Type CLEAN SBX01 to continue'
     if ($confirmation -cne 'CLEAN SBX01') { Write-Host 'Cleanup cancelled.'; return }
     $wingetCommand = Get-Command winget.exe -ErrorAction SilentlyContinue
@@ -196,61 +283,80 @@ function Invoke-KermaClean {
     foreach ($item in $plan) {
         if ($item.Type -eq 'App') {
             $entry = $item.Entry
-            if (-not (Test-OwnedAppStillMatches $entry) -or (Test-WinGetMachinePackage $wingetExe ([string]$entry.packageId)) -cne 'Present') {
-                Write-CleanLog ('Installed app identity changed; skipped: ' + $entry.packageId)
+            $id = [string]$item.PackageId
+            $registration = @(Get-KermaUninstallEntries | Where-Object { $_.displayName -ceq $script:KermaCleanAllowedPackages[$id].RegistryName })
+            $stillMatches = if ($item.Legacy) { $registration.Count -eq 1 } else { Test-OwnedAppStillMatches $entry }
+            if (-not $stillMatches -or (Test-WinGetMachinePackage $wingetExe $id) -cne 'Present') {
+                Write-CleanLog ('Installed app identity changed; skipped: ' + $id)
                 $failures++
-                Write-Warning ('Skipped ' + $item.Name + ': its installed identity no longer matches the recorded install.')
+                Write-Warning ('Skipped ' + $item.Name + ': its exact installed identity no longer matches.')
                 continue
             }
-            $args = @('uninstall', '--id', [string]$entry.packageId, '--exact', '--source', 'winget', '--scope', 'machine', '--silent', '--accept-source-agreements', '--disable-interactivity')
+            $args = @('uninstall', '--id', $id, '--exact', '--source', 'winget', '--scope', 'machine', '--silent', '--accept-source-agreements', '--disable-interactivity')
             if (-not (Test-Path -LiteralPath $wingetExe -PathType Leaf)) {
-                Write-CleanLog ('winget unavailable while removing: ' + $entry.packageId)
+                Write-CleanLog ('winget unavailable while removing: ' + $id)
                 $failures++
                 Write-Warning ('Could not remove ' + $item.Name + ': winget is unavailable. Ownership record was kept.')
                 continue
             }
             $result = & $wingetExe @args 2>&1
             $uninstallExitCode = $LASTEXITCODE
-            $remaining = Test-WinGetMachinePackage $wingetExe ([string]$entry.packageId)
-            $registryRemaining = Test-OwnedAppStillMatches $entry
+            $remaining = Test-WinGetMachinePackage $wingetExe $id
+            $registryRemaining = if ($item.Legacy) { @(Get-KermaUninstallEntries | Where-Object { $_.displayName -ceq $script:KermaCleanAllowedPackages[$id].RegistryName }).Count -gt 0 } else { Test-OwnedAppStillMatches $entry }
             if ($uninstallExitCode -ne 0 -or $registryRemaining -or $remaining -cne 'Absent') {
-                Write-CleanLog ('Uninstall failed or app remains: ' + $entry.packageId + ', exit=' + $uninstallExitCode)
+                Write-CleanLog ('Uninstall failed or app remains: ' + $id + ', exit=' + $uninstallExitCode)
                 $failures++
                 Write-Warning ('Kept ownership record because removal was not confirmed: ' + $item.Name)
                 continue
             }
-            $ledger = @($ledger | Where-Object { $_.packageId -ne $entry.packageId })
-            $tmp = $ownershipPath + '.tmp'
-            ConvertTo-Json -InputObject @($ledger) -Depth 5 | Set-Content -LiteralPath $tmp -Encoding UTF8
-            Move-Item -LiteralPath $tmp -Destination $ownershipPath -Force -ErrorAction Stop
-            Write-CleanLog ('Removed owned package: ' + $entry.packageId)
+            if (-not $item.Legacy) {
+                $ledger = @($ledger | Where-Object { $_.packageId -ne $id })
+                $tmp = $ownershipPath + '.tmp'
+                ConvertTo-Json -InputObject @($ledger) -Depth 5 | Set-Content -LiteralPath $tmp -Encoding UTF8
+                Move-Item -LiteralPath $tmp -Destination $ownershipPath -Force -ErrorAction Stop
+            }
+            Write-CleanLog ('Removed package: ' + $id)
             Write-Host ('Removed ' + $item.Name)
             continue
         }
-        if ($item.Type -eq 'Status') {
-            if (-not (Test-KermaStatusTask)) {
-                $failures++
-                Write-Warning 'Skipped the status task because its action changed after the plan was shown.'
-                continue
+        if ($item.Type -eq 'Task') {
+            if (-not (Get-CleanTask $item.TaskName $item.Fragment)) { $failures++; Write-Warning ('Skipped changed task: ' + $item.TaskName); continue }
+            Stop-ScheduledTask -TaskPath '\' -TaskName $item.TaskName -ErrorAction SilentlyContinue
+            Unregister-ScheduledTask -TaskPath '\' -TaskName $item.TaskName -Confirm:$false -ErrorAction Stop
+            Write-CleanLog ('Removed scheduled task: ' + $item.TaskName)
+            Write-Host ('Removed ' + $item.Name)
+            continue
+        }
+        if ($item.Type -eq 'Manual') { $failures++; Write-Warning $item.Name; continue }
+        if ($item.Type -eq 'Manual') { $failures++; Write-Warning $item.Name; continue }
+        if ($item.Type -eq 'Directory' -or $item.Type -eq 'File') {
+            if (-not (Test-NoReparseChildren $item.Path)) { continue }
+            $dependentTasks = @()
+            switch -Exact ($item.Path) {
+                (Join-Path $env:ProgramData 'Kerma\Kerma-Status.ps1') { $dependentTasks = @('Kerma - Status') }
+                (Join-Path $env:ProgramData 'Kerma\status.key') { $dependentTasks = @('Kerma - Status') }
+                (Join-Path $env:ProgramData 'Kerma\Kerma-TimeSync.ps1') { $dependentTasks = @('Kerma - Time Sync', 'Kerma - Time Sync (daily)') }
+                (Join-Path $env:ProgramData 'Kerma\remote') { $dependentTasks = @('Kerma - Remote') }
+                'C:\ProgramData\KermaGames\ScarlettReset' { $dependentTasks = @('Kerma Games Scarlett Solo Reset Agent') }
+                (Join-Path $env:LOCALAPPDATA 'Kerma\Datalogic v2') { $dependentTasks = @('Datalogic Matrix120 Keyboard Wedge', 'KG-TBL-SBX-01 - Card Scanner Startup') }
+                'C:\Program Files\Kerma-LibreHardwareMonitor-0.9.6' { $dependentTasks = @('Kerma - Status') }
+                'C:\Kerma\HdmiMirror' { $dependentTasks = @('KG-TBL-SBX-01 - HDMI Mirror Startup') }
+                'C:\KermaStartup\KG-TBL-SBX-01\01_scanner.bat' { $dependentTasks = @('KG-TBL-SBX-01 - Card Scanner Startup') }
+                'C:\KermaStartup\KG-TBL-SBX-01\02_streamdeck.bat' { $dependentTasks = @('KG-TBL-SBX-01 - StreamDeck Startup') }
+                'C:\KermaStartup\KG-TBL-SBX-01\04_hdmimirror.bat' { $dependentTasks = @('KG-TBL-SBX-01 - HDMI Mirror Startup') }
+                'C:\KermaStartup\KG-TBL-SBX-01\05_obs.bat' { $dependentTasks = @('KG-TBL-SBX-01 - OBS Startup') }
             }
-            $source = Join-Path $env:ProgramData 'Kerma\Kerma-Status.ps1'
-            $backup = Join-Path $cleanRoot ('Kerma-Status-' + (Get-Date -Format 'yyyyMMdd-HHmmss') + '.ps1')
-            Assert-SecurePath $source $false
-            if (Test-Path -LiteralPath $backup) { throw 'A status collector archive already exists for this timestamp.' }
-            Copy-Item -LiteralPath $source -Destination $backup -ErrorAction Stop
-            Assert-SecurePath $backup $false
-            if (-not (Test-KermaStatusTask)) { throw 'The status task changed before it could be stopped.' }
-            Stop-ScheduledTask -TaskName 'Kerma - Status' -ErrorAction SilentlyContinue
-            if (-not (Test-KermaStatusTask)) { throw 'The status task changed before removal.' }
-            Unregister-ScheduledTask -TaskPath '\' -TaskName 'Kerma - Status' -Confirm:$false -ErrorAction Stop
-            Assert-SecurePath $source $false
-            Remove-Item -LiteralPath $source -Force -ErrorAction Stop
-            Write-CleanLog 'Removed the exact Kerma status task and archived its collector.'
-            Write-Host 'Removed Kerma status collector task. Its script was archived.'
+            $remainingTasks = @($dependentTasks | Where-Object { Get-ScheduledTask -TaskPath '\' -TaskName $_ -ErrorAction SilentlyContinue })
+            if ($remainingTasks.Count) { $failures++; Write-Warning ('Kept ' + $item.Path + ' because a related task still exists: ' + ($remainingTasks -join ', ')); continue }
+            if ($item.Path -match '\\Dealer Control|RustDesk|\\Network') { throw ('Protected path blocked cleanup: ' + $item.Path) }
+            Remove-Item -LiteralPath $item.Path -Recurse:($item.Type -eq 'Directory') -Force -ErrorAction Stop
+            Write-CleanLog ('Removed component path: ' + $item.Path)
+            Write-Host ('Removed ' + $item.Name)
+            continue
         }
     }
     if ($failures -gt 0) { throw ('Cleanup had {0} incomplete item(s). Rerun it to retry the remaining entries.' -f $failures) }
-    Write-Host 'Cleanup finished. Kept config, credentials, status key, logs, and backups.'
+    Write-Host 'Cleanup finished. Kept RustDesk, Dealer App, network/firewall, Sandbox identity, cleanup password, and cleanup evidence.'
 }
 
 try {

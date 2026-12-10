@@ -1,25 +1,24 @@
 # Sandbox component cleanup
 
-The cleanup pilot is available only on Sandbox 01 (`SBX01`). Setup copies a separate elevated, interactive PowerShell entry point to `C:\ProgramData\Kerma\clean\Kerma-Clean.ps1`. It never runs cleanup as part of normal setup, updates, scheduled tasks, or dashboard actions.
+The cleanup pilot is restricted to Sandbox 01 (`SBX01`) and is always started manually from an elevated PowerShell console. Setup copies the tool to `C:\ProgramData\Kerma\clean\Kerma-Clean.ps1`; it never runs as part of setup, updates, scheduled tasks, or the dashboard.
 
-Configure the password once from an elevated PowerShell console on Sandbox 01:
+Configure a password once:
 
 ```powershell
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File "C:\ProgramData\Kerma\clean\Kerma-Clean.ps1" -SetPassword
 ```
 
-Then run cleanup manually:
+Run cleanup:
 
 ```powershell
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File "C:\ProgramData\Kerma\clean\Kerma-Clean.ps1"
 ```
 
-The password is entered through a masked prompt, must be at least 12 characters, and is stored only as a salted PBKDF2-SHA256 verifier under an Administrators/SYSTEM-only ACL. Cleanup shows the exact plan and requires typing `CLEAN SBX01`. It accepts only the real machine name, local protected Sandbox identity, an elevated interactive console, and protected non-reparse paths.
+The masked password is at least 12 characters and stored as a salted PBKDF2-SHA256 verifier under an Administrators/SYSTEM-only ACL. The tool checks the machine name, protected local SBX01 identity, elevation, interactive console, and protected control files. It displays a concrete plan, requires `CLEAN SBX01`, for recognized WinGet applications without an install ledger it additionally requires `QUITAR APPS SBX01`, and for the shared PawnIO driver it requires `REMOVE PAWNIO SBX01`. Those entries are labeled `[sin registro de instalación de Kerma Setup]`; only exact allowlisted machine-scope package IDs are eligible. RustDesk and Dealer App are excluded.
 
-Only explicitly allowlisted WinGet packages freshly installed through Kerma Setup as a machine install can be removed. The ownership ledger is written only when WinGet confirmed the package was absent before install, the machine-scope install succeeded without upgrade, exactly one new matching uninstall registration appeared, and WinGet lists the machine package afterward. Pre-existing installs, updates, ambiguous registrations, non-machine installs, and packages installed before this pilot are skipped. Before uninstalling, the tool matches the recorded uninstall identity and machine scope again; it retains each ledger entry until WinGet returns the exact not-found code and the recorded registration is gone. Partial failure stops with a nonzero result and can be retried.
+The plan can remove exact known Kerma components when their expected locations/actions are present: Kerma Remote, the Scarlett reset agent task/helpers, status collection registration/key and collector, time sync task/helper, temperature provider folder, HDMI Mirror only when its Kerma marker is present, the OBS plugin folders, Datalogic bridge, specific Sandbox startup tasks/files other than Dealer App, and the allowlisted WinGet apps. Recursive paths are rejected if they contain reparse points. Tasks are matched by exact task name and expected action path before removal. Apps are checked again against WinGet and their uninstall registration before and after uninstallation. Partial failures return a nonzero exit and leave control credentials/evidence so cleanup can be retried.
 
-The tool may also remove the exact `Kerma - Status` scheduled task only if it has one PowerShell action with the expected collector path. It archives the collector script first. It retains panel keys, status history/logs, Setup logs, configuration, backups, RustDesk, Kerma Remote, the Scarlett agent, user data, network/firewall settings, and unrelated scheduled tasks. This pilot does not attempt a general rollback or uninstall software without fresh ownership proof.
-
+RustDesk, Dealer App files/task, network adapter/IP configuration, firewall rules, Sandbox identity, cleanup password, and cleanup logs/backups are preserved. No broad Windows settings rollback is attempted because the setup does not keep a complete trusted before-state for those settings. This tool also does not remove Windows inbox apps, shared runtimes, user-created data, unknown software, or unrecognized component paths. PawnIO is reported as requiring a separate manual vendor uninstall. The cleanup does not execute its uninstaller because the setup has not validated its reboot behavior or ownership on shared PCs; cleanup reports this as incomplete until it is handled manually. The status panel's remote record is not deleted from the server; removing the local status key only stops future authenticated reports.
 
 ## Update Sandbox 01 while connected remotely
 
