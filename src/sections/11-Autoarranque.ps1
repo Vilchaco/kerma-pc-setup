@@ -24,7 +24,7 @@ function Get-SuggestedAppPath([string]$k, $saved) {
 # en modo Automatico se piden al principio, para no parar a mitad.
 function Get-ManualApps($pc) {
     $installed = @($Prof.Programs)
-    return @($pc.Apps | Where-Object { -not $Apps[$_].SelfStarts -and $installed -notcontains $_ })
+    return @($pc.Apps | Where-Object { $_ -ne 'Scanner' -and -not $Apps[$_].SelfStarts -and $installed -notcontains $_ })
 }
 
 function Resolve-AutostartPathsUpfront($pc) {
@@ -42,30 +42,41 @@ function Resolve-AutostartPathsUpfront($pc) {
     if ($changed) { Save-AppPaths $saved }
 }
 
-# Card Scanner: lineas del .bat de arranque que esperan a que su puerto COM abra de verdad.
-# El programa del scanner solo intenta conectar una vez: si al encender aun no responde, se
-# queda parado en el error (BJ04, 8-dic). El puerto se lee de su .bat (-PortName COMx); si no
-# lo lleva, no se espera. Sin limite: si lo enchufan mas tarde, conecta entonces. Si mientras
-# tanto alguien lo abre a mano, la espera termina (codigo 5) y no se abre otro.
-function Get-ScannerWaitLines([string]$path) {
-    $ps = @'
-$m = [regex]::Match([IO.File]::ReadAllText('@PATH@'), '-PortName\s+"?(COM\d+)')
-if (-not $m.Success) { exit 0 }
-$c = $m.Groups[1].Value
-$told = $false
-while ($true) {
-    $p = New-Object System.IO.Ports.SerialPort $c
-    $ok = $false
-    try { $p.Open(); $ok = $true } catch { } finally { $p.Dispose() }
-    if ($ok) { Start-Sleep -Seconds 2; exit 0 }
-    if (@(Get-CimInstance Win32_Process | Where-Object { $_.ProcessId -ne $PID -and $_.CommandLine -match 'Matrix120-Keyboard-Wedge' }).Count) { exit 5 }
-    if (-not $told) { Write-Host "Card Scanner: esperando a que responda en $c. Revisa que este enchufado." -ForegroundColor Yellow; $told = $true }
-    Start-Sleep -Seconds 3
-}
-'@
-    $ps = $ps.Replace('@PATH@', $path.Replace("'", "''"))
-    $enc = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($ps))
-    return @("powershell.exe -NoProfile -ExecutionPolicy Bypass -EncodedCommand $enc", 'if %errorlevel% equ 5 exit /b 0')
+function Install-DatalogicScanner {
+    if (-not (Test-SameUserAsConsole)) {
+        throw (L 'Run Setup from the scanner operator account.' 'Ejecuta Setup desde la cuenta operadora del escáner.')
+    }
+    $assets = Get-AssetsDir
+    if (-not $assets) { throw (L 'Setup assets are missing.' 'Faltan los archivos de Setup.') }
+    $source = Join-Path $assets 'Datalogic v2'
+    $destination = Join-Path $env:LOCALAPPDATA 'Kerma\Datalogic v2'
+    New-Item -ItemType Directory -Path $destination -Force | Out-Null
+    Get-ChildItem -LiteralPath $source -ErrorAction Stop |
+        Copy-Item -Destination $destination -Recurse -Force -ErrorAction Stop
+
+    $legacy = @(Get-ScheduledTask -TaskPath '\' -TaskName '* - Card Scanner Startup' -ErrorAction SilentlyContinue)
+    $disabled = @()
+    try {
+        foreach ($task in $legacy) {
+            if ($task.State -eq 'Disabled') { continue }
+            $wasRunning = $task.State -eq 'Running'
+            Disable-ScheduledTask -InputObject $task -ErrorAction Stop | Out-Null
+            $disabled += @{ Task = $task; WasRunning = $wasRunning }
+            if ($wasRunning) { Stop-ScheduledTask -InputObject $task -ErrorAction Stop }
+        }
+        $installer = Join-Path $destination 'Install-Datalogic-Background.ps1'
+        $powershell = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+        $result = Invoke-Native $powershell @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $installer, '-PortName', 'COM3')
+        if ($result.ExitCode -ne 0) { throw $result.Text }
+    } catch {
+        foreach ($entry in $disabled) {
+            Enable-ScheduledTask -InputObject $entry.Task -ErrorAction SilentlyContinue | Out-Null
+            if ($entry.WasRunning) { Start-ScheduledTask -InputObject $entry.Task -ErrorAction SilentlyContinue }
+        }
+        throw
+    }
+    Write-Ok (L 'Datalogic v2 startup installed for the operator on COM3. Check the scanner log if it does not read.' 'Arranque de Datalogic v2 instalado para el operador en COM3. Si no lee, revisa el registro del escáner.')
+    Add-Change (L 'Autostart: Datalogic v2 (no console)' 'Arranque: Datalogic v2 (sin consola)')
 }
 
 # Script que va en el .bat de arranque tras abrir la app: maximizarla y/o darle
@@ -162,7 +173,7 @@ function Invoke-AppAutostart($pc) {
     # tareas de un nombre anterior del equipo (PC renombrado): fuera, o la app arrancaria dos veces
     $appNames = @($Apps.Values | ForEach-Object { $_.Name })
     foreach ($t in @(Get-ScheduledTask -TaskName '* Startup' -ErrorAction SilentlyContinue)) {
-        if ($t.TaskName -notmatch '^(.+) - (.+) Startup$') { continue }
+        if ($t.TaskName -like '* - Card Scanner Startup' -or $t.TaskName -notmatch '^(.+) - (.+) Startup$') { continue }
         $prefix = $Matches[1]
         if ($prefix -eq $tableName -or $appNames -notcontains $Matches[2]) { continue }
         Unregister-ScheduledTask -TaskName $t.TaskName -Confirm:$false -ErrorAction SilentlyContinue
@@ -201,8 +212,18 @@ function Invoke-AppAutostart($pc) {
             continue
         }
         if (-not (Ask-YesNo ((L '  Start {0} with Windows?' '  ¿Arrancar {0} con Windows?') -f $app.Name) $true)) {
+            if ($k -eq 'Scanner' -and (Get-ScheduledTask -TaskPath '\' -TaskName 'Datalogic Matrix120 Keyboard Wedge' -ErrorAction SilentlyContinue)) {
+                Stop-ScheduledTask -TaskPath '\' -TaskName 'Datalogic Matrix120 Keyboard Wedge' -ErrorAction SilentlyContinue
+                Unregister-ScheduledTask -TaskPath '\' -TaskName 'Datalogic Matrix120 Keyboard Wedge' -Confirm:$false -ErrorAction Stop
+            }
             Unregister-ScheduledTask -TaskName $taskName -Confirm:$false -ErrorAction SilentlyContinue
             Write-Skip ((L '{0} (existing task removed, if any).' '{0} (tarea anterior quitada, si existía).') -f $app.Name)
+            continue
+        }
+
+        if ($k -eq 'Scanner') {
+            try { Install-DatalogicScanner }
+            catch { Write-Fail ((L 'Datalogic v2: {0}' 'Datalogic v2: {0}') -f $_.Exception.Message) }
             continue
         }
 
@@ -263,7 +284,6 @@ function Invoke-AppAutostart($pc) {
         }
         $lines += "cd /d `"$(Split-Path -Path $path -Parent)`""
         if ($app.PreLaunch) { $lines += $app.PreLaunch }
-        if ($app.WaitSerial) { $lines += Get-ScannerWaitLines $path }
         $lines += $start
         if ($app.ShowAfter) {
             # arranca en la bandeja: abrirla otra vez trae su ventana delante (solo admite una copia)

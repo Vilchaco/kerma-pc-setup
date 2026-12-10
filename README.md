@@ -45,6 +45,12 @@ Los PCs se conectan entre sí con RustDesk por **IP directa** dentro de la red d
 
 La lista de equipos del MASTER se mantiene en el repositorio de David, en `Equipos.ejemplo.csv`. El script la lee al configurar cada MASTER, así que basta con actualizarla allí y volver a pasar el script en los MASTER. Para eso su repositorio tiene que ser público: solo contiene nombres e IPs, sin contraseñas. Mientras sea privado, el script usa las IPs de `src/config/inventario.psd1`, más `ExtraPeers` de `src/config/ajustes.psd1`.
 
+## Card Scanner Datalogic Matrix 120
+
+En las PCs con Card Scanner, **Arranque de apps** instala Datalogic v2 para **COM3** en la carpeta local del operador y crea la tarea **Datalogic Matrix120 Keyboard Wedge**. Ejecuta Setup desde esa cuenta y cierra cualquier puente anterior, DL.CODE u otra aplicación que use el puerto serie. La tarea se ejecuta en la sesión del operador y usa el lanzador sin consola.
+
+Para verificarlo, reinicia en mantenimiento, inicia sesión con la cuenta operadora y escanea en el Bloc de notas. Debe aparecer el código seguido de Enter. Si el lector no responde, consulta **%LOCALAPPDATA%\Kerma\Datalogic v2\Matrix120-Keyboard-Wedge.log**.
+
 ## Panel de estado
 
 Abre **[kermasetup.netlify.app/estado](https://kermasetup.netlify.app/estado)** desde cualquier navegador e introduce el PIN del panel. El PIN lo tiene quien mantiene el script, y se cambia en Netlify, en la variable `STATUS_PIN` del sitio `kermasetup`.

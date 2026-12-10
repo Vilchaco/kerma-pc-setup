@@ -20,6 +20,14 @@ function Get-StatusConfig($pc) {
         $path = if ($saved[$k]) { $saved[$k] } elseif ($a.Path) { [Environment]::ExpandEnvironmentVariables([string]$a.Path) } else { '' }
         $proc = if ($path -match '\.exe$') { [IO.Path]::GetFileNameWithoutExtension($path) } else { '' }
         $task = if ($a.SelfStarts) { '' } else { "$hostName - $($a.Name) Startup" }
+        if ($k -eq 'Scanner') {
+            $scannerTask = Get-ScheduledTask -TaskPath '\' -TaskName 'Datalogic Matrix120 Keyboard Wedge' -ErrorAction SilentlyContinue
+            if ($scannerTask) {
+                $path = [string]$scannerTask.Actions[0].Execute
+                $proc = 'Datalogic-Launcher'
+                $task = $scannerTask.TaskName
+            }
+        }
         if ($list.Contains($k)) { $list[$k].autostart = $true; $list[$k].task = $task; continue }
         # sin ruta en un PC que no es mesa (Cameras de la oficina): como antes, no se manda
         if (-not $path -and $pc.Profile -ne 'Table') { continue }
