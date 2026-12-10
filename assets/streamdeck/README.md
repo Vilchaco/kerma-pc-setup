@@ -9,7 +9,11 @@ Un perfil por juego para el Stream Deck del dealer (MK.2 de 15 teclas). Se gener
 | `blackjack.streamDeckProfile` | Blackjack | Blackjack 01 a 04 (SHUFFLE, CHANGE SHOE y BURN HAND en la primera columna) |
 | `baccarat.streamDeckProfile` | Baccarat | Baccarat (lo de Blackjack, con CHANGE SHOE, + SUBMIT en 3,2, que pulsa Enter: envía la mano) |
 
-**Sandbox 01** (training room) lleva todos: un perfil por juego, cada uno en su carpeta de la app (`Games` en el inventario). Si dos juegos tuvieran el mismo perfil (el mismo nombre), se instalaría una vez. El aparato arranca en la **pantalla principal** (`sandbox.streamDeckProfile`, perfil «Sandbox»), con una tecla por mesa. Al instalar, el setup cambia en cada tecla el marcador `KERMA:<juego>` por la carpeta del perfil de ese juego y, solo en esta copia, pone **MENÚ** (`sandbox-menu.png`) en la tecla 4,0 (EMERGENCY) de cada juego para volver. Se generan con `~/Kerma/streamdeck/build_sandbox_menu.py`. La huella de todos va en `streamdeck-sandbox.sha256`.
+**Sandbox 01** (training room) instala el perfil «Sandbox» y una copia de cada perfil de juego. Para iniciar sesión, abre **SIGN**, introduce el PIN y pulsa **ENTRAR** (`{SIGN_IN}`). Cuando aparezca el selector de Dealer Control, pulsa **VOLVER** en el Deck. Usa **IZQUIERDA**, **DERECHA** y **CONFIRMAR** (solo Enter) para elegir el juego.
+
+Cuando Dealer Control abra el juego, elige su perfil manualmente en el Deck: **BJ / UNL** para Blackjack o Blackjack Unlimited, **BACC** para Baccarat, **RL** para Ruleta y **CRAPS** para Craps. **JUEGOS** (arriba a la derecha) devuelve el Deck a Sandbox. Usa **‹ Games** en Dealer Control para volver a su selector.
+
+Durante la instalación, Setup enlaza los marcadores `KERMA:<juego>` a los perfiles del dispositivo y pone **JUEGOS** en la tecla 4,0 de las copias de Sandbox. Los archivos de los perfiles de mesa se conservan. La huella del conjunto se guarda en `streamdeck-sandbox.sha256`.
 
 Las teclas pegan el comando en la Dealer App sin Enter, salvo ENTRAR (`{SIGN_IN}`, en el teclado del PIN), que pulsa Enter después, y SUBMIT de Baccarat, que solo pulsa Enter. En la última columna van siempre EMERGENCY, PIT MANAGER y SIGN, que abre el teclado del PIN.
 
