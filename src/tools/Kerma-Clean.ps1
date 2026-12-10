@@ -29,7 +29,10 @@ function Convert-SecureStringToBytes([Security.SecureString]$secret) {
     }
 }
 function Get-Pbkdf2Sha256([byte[]]$passwordBytes, [byte[]]$salt, [int]$iterations) {
-    $derive = New-Object Security.Cryptography.Rfc2898DeriveBytes -ArgumentList (,$passwordBytes, $salt, $iterations, [Security.Cryptography.HashAlgorithmName]::SHA256)
+    if ($null -eq $passwordBytes -or $passwordBytes.Length -eq 0) { throw 'Cleanup password cannot be empty.' }
+    if ($null -eq $salt -or $salt.Length -ne 16) { throw 'Cleanup credential salt is invalid.' }
+    if ($iterations -ne 310000) { throw 'Cleanup credential iteration count is invalid.' }
+    $derive = [Security.Cryptography.Rfc2898DeriveBytes]::new([byte[]]$passwordBytes, [byte[]]$salt, [int]$iterations, [Security.Cryptography.HashAlgorithmName]::SHA256)
     try {
         return ,$derive.GetBytes(32)
     } finally { $derive.Dispose() }
@@ -87,8 +90,26 @@ function Protect-CleanFolder {
     Set-Acl -LiteralPath $cleanRoot -AclObject $acl -ErrorAction Stop
 }
 function Set-CleanPassword {
+    if (Test-Path -LiteralPath $cleanRoot) { Assert-SecurePath $cleanRoot $true }
     Protect-CleanFolder
-    if (Test-Path -LiteralPath $credentialPath) { throw 'A cleanup password already exists. Contact an administrator to reset it locally.' }
+    $replaceLegacy = $false
+    if (Test-Path -LiteralPath $credentialPath) {
+        Assert-SecurePath $credentialPath $false
+        try {
+            $existing = Get-Content -LiteralPath $credentialPath -Raw | ConvertFrom-Json -ErrorAction Stop
+            $existingSalt = [Convert]::FromBase64String([string]$existing.salt)
+            $existingVerifier = [Convert]::FromBase64String([string]$existing.verifier)
+        }
+        catch { throw 'Cleanup credential file is malformed. It was left unchanged; have an administrator inspect it.' }
+        if ($existing.algorithm -cne 'PBKDF2-HMAC-SHA256' -or $existing.iterations -ne 310000 -or $existingSalt.Length -ne 16 -or $existingVerifier.Length -ne 32) {
+            throw 'Cleanup credential record is malformed. It was left unchanged.'
+        }
+        if ($existing.schema -eq 2) {
+            throw 'A valid schema 2 cleanup password already exists. It cannot be overwritten.'
+        }
+        if ($existing.schema -eq 1) { $replaceLegacy = $true }
+        else { throw 'Cleanup credential record is unknown or invalid. It was left unchanged.' }
+    }
     $first = Read-Host 'Create the Sandbox cleanup password' -AsSecureString
     $second = Read-Host 'Enter it again' -AsSecureString
     $firstBytes = Convert-SecureStringToBytes $first
@@ -100,11 +121,23 @@ function Set-CleanPassword {
         [Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($salt)
         $iterations = 310000
         $hash = Get-Pbkdf2Sha256 $firstBytes $salt $iterations
-        $record = [ordered]@{ schema = 1; algorithm = 'PBKDF2-HMAC-SHA256'; iterations = $iterations; salt = [Convert]::ToBase64String($salt); verifier = [Convert]::ToBase64String($hash) }
+        $record = [ordered]@{ schema = 2; algorithm = 'PBKDF2-HMAC-SHA256'; iterations = $iterations; salt = [Convert]::ToBase64String($salt); verifier = [Convert]::ToBase64String($hash) }
         $tmp = $credentialPath + '.tmp'
-        $record | ConvertTo-Json -Compress | Set-Content -LiteralPath $tmp -Encoding ASCII
-        Move-Item -LiteralPath $tmp -Destination $credentialPath -ErrorAction Stop
-        Write-Host 'Cleanup password configured. It is never stored as readable text.'
+        if (Test-Path -LiteralPath $tmp) { throw 'A temporary cleanup credential file already exists. It was left unchanged.' }
+        $json = $record | ConvertTo-Json -Compress
+        $stream = [IO.File]::Open($tmp, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write, [IO.FileShare]::None)
+        try {
+            $encoded = [Text.Encoding]::ASCII.GetBytes($json)
+            $stream.Write($encoded, 0, $encoded.Length)
+            $stream.Flush($true)
+        } finally { $stream.Dispose() }
+        if ($replaceLegacy) {
+            [IO.File]::Replace($tmp, $credentialPath, [NullString]::Value)
+            Write-Host 'Legacy cleanup password was replaced. Run cleanup again with the new password.'
+        } else {
+            [IO.File]::Move($tmp, $credentialPath)
+            Write-Host 'Cleanup password configured. It is never stored as readable text.'
+        }
     } finally {
         [Array]::Clear($firstBytes, 0, $firstBytes.Length)
         [Array]::Clear($secondBytes, 0, $secondBytes.Length)
@@ -114,13 +147,20 @@ function Set-CleanPassword {
 }
 function Test-CleanPassword {
     if (-not (Test-Path -LiteralPath $credentialPath -PathType Leaf)) { throw 'Configure the cleanup password first with -SetPassword.' }
-    $record = Get-Content -LiteralPath $credentialPath -Raw | ConvertFrom-Json
-    if ($record.schema -ne 1 -or $record.algorithm -ne 'PBKDF2-HMAC-SHA256' -or $record.iterations -ne 310000) { throw 'Cleanup credential record is invalid.' }
+    try { $record = Get-Content -LiteralPath $credentialPath -Raw | ConvertFrom-Json -ErrorAction Stop }
+    catch { throw 'Cleanup credential file is malformed. No cleanup was performed.' }
+    if ($record.schema -eq 1) { throw 'This legacy cleanup password is not safe to verify. Run Kerma-Clean.ps1 -SetPassword to replace it, then retry.' }
+    if ($record.schema -ne 2 -or $record.algorithm -cne 'PBKDF2-HMAC-SHA256' -or $record.iterations -ne 310000) { throw 'Cleanup credential record is invalid. No cleanup was performed.' }
+    try {
+        $salt = [Convert]::FromBase64String([string]$record.salt)
+        $expected = [Convert]::FromBase64String([string]$record.verifier)
+    } catch { throw 'Cleanup credential encoding is invalid. No cleanup was performed.' }
+    if ($salt.Length -ne 16 -or $expected.Length -ne 32) { throw 'Cleanup credential lengths are invalid. No cleanup was performed.' }
     $secret = Read-Host 'Cleanup password' -AsSecureString
     $bytes = Convert-SecureStringToBytes $secret
     try {
-        $actual = Get-Pbkdf2Sha256 $bytes ([Convert]::FromBase64String($record.salt)) ([int]$record.iterations)
-        if (-not (Test-HashEqual $actual ([Convert]::FromBase64String($record.verifier)))) { throw 'Incorrect cleanup password.' }
+        $actual = Get-Pbkdf2Sha256 $bytes $salt ([int]$record.iterations)
+        if (-not (Test-HashEqual $actual $expected)) { throw 'Incorrect cleanup password. No cleanup was performed.' }
     } finally {
         [Array]::Clear($bytes, 0, $bytes.Length)
         $secret.Dispose()
