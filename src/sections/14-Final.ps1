@@ -27,6 +27,11 @@ function Invoke-Finish {
     Write-Host ''
     if ($State.NeedsRestart) { Write-Note (L 'A RESTART is needed for the name / login changes to apply.' 'Hace falta REINICIAR para que se apliquen el nombre y el inicio de sesión.') }
 
+    if ($script:KeepRemoteAccess) {
+        Write-Note (L 'Restart skipped because -KeepRemoteAccess is active. Restart manually only after the remote session is no longer needed.' 'Se omitió el reinicio porque -KeepRemoteAccess está activo. Reinicia manualmente cuando ya no necesites la sesión remota.')
+        return
+    }
+
     if ($Unattended) {
         if ($Restart) { Write-Host (L '  Restarting in 10 seconds.' '  Reiniciando en 10 segundos.'); shutdown.exe /r /t 10 }
         return

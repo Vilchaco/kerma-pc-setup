@@ -595,6 +595,7 @@ function Get-ProgramList($pc) {
 function Invoke-InstallPrograms($pc) {
     Write-Section (L 'INSTALL PROGRAMS' 'INSTALAR PROGRAMAS')
     $list = Get-ProgramList $pc
+    if ($script:KeepRemoteAccess) { $list = @($list | Where-Object { $_ -ne 'RustDesk' }) }
     $focusrite = Show-FocusriteDevices
     if ($ScarlettPackageId -and ($focusrite -gt 0 -or ($ScarlettPcTypes -contains $pc.Type))) {
         $Packages['Focusrite'].Id = $ScarlettPackageId

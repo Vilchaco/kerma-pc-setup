@@ -41,6 +41,7 @@ param(
     [string]$PC,                # clave del inventario, p. ej. BJ01
     [switch]$Unattended,        # sin ninguna pregunta (necesita -PC); como Auto
     [switch]$Restart,           # con -Unattended: reiniciar al terminar
+    [switch]$KeepRemoteAccess,  # piloto SBX01: conserva red y RustDesk sin cambios
     [switch]$Check,             # modo revision: muestra el estado, no cambia nada
     [switch]$ValidateConfig,    # comprueba config\ y muestra el plan de cada PC
     [string]$PanelPin,          # PIN del panel (para registrar el PC sin preguntar)
@@ -55,6 +56,7 @@ $State = @{ UserRenamed = $false; HostRenamed = $false; RenameWanted = $false; N
 $Secrets = @{ RustDesk = $RustDeskPassword; PanelPin = $PanelPin; RemoteKey = $RemoteKey }
 $Secrets.ScarlettInvitation = $env:KERMA_MCR_SCARLETT_INVITATION
 $Auto = [bool]$Unattended -or $Mode -eq 'Auto'
+$script:KeepRemoteAccess = [bool]$KeepRemoteAccess
 $script:Lang = if ($Lang) { $Lang } else { 'es' }
 
 . (Join-Path $Root 'lib\Comun.ps1')
@@ -168,6 +170,11 @@ try {
         $n = Read-MenuChoice (L '  Number' '  Número') ($PCs.Count + 1)
         $selected = if ($n -eq $PCs.Count) { New-AdHocPC } else { $PCs[$n] }
     }
+    if ($KeepRemoteAccess) {
+        if ($selected.Key -ne 'SBX01' -or $PC -ine 'SBX01') { throw (L '-KeepRemoteAccess is limited to an explicit -PC SBX01 run.' '-KeepRemoteAccess solo se permite indicando explícitamente -PC SBX01.') }
+        if ($Mode -ne 'Manual' -or $Unattended -or $Restart -or $Check) { throw (L '-KeepRemoteAccess requires -Mode Manual and cannot be combined with -Unattended, -Restart or -Check.' '-KeepRemoteAccess requiere -Mode Manual y no se combina con -Unattended, -Restart ni -Check.') }
+        $script:KeepRemoteAccess = $true
+    }
     $script:Prof = $Profiles[$selected.Profile]
     $script:SandboxCleanMode = ($selected.Key -eq 'SBX01' -and $selected.Game -eq 'sandbox' -and $selected.Profile -eq 'Table')
     if ($script:SandboxCleanMode) { Invoke-Step 'Install-SandboxCleanTool' $selected }
@@ -193,7 +200,7 @@ try {
         if ($selected.Type -eq 'Table') {
             $installScarlett = Read-ScarlettInstallChoice
         }
-        if ($Prof.RustDesk -ne 'None' -and $selected.RustDesk -and -not $Secrets.RustDesk) {
+        if (-not $KeepRemoteAccess -and $Prof.RustDesk -ne 'None' -and $selected.RustDesk -and -not $Secrets.RustDesk) {
             $Secrets.RustDesk = Read-NewSecret (L 'RustDesk common password' 'Contraseña común de RustDesk')
         }
         if ($Prof.Panel -and -not (Test-PanelRegistered) -and -not $Secrets.PanelPin) {
@@ -209,7 +216,7 @@ try {
                 $Secrets.RemoteKey = Read-NewSecret (L 'Kerma Remote key' 'Clave de Kerma Remote')
             }
         }
-        if (-not $selected.Net.IP -and $Prof.StaticIP) {
+        if (-not $KeepRemoteAccess -and -not $selected.Net.IP -and $Prof.StaticIP) {
             $ipNew = Read-Host (L '  Static IP for this PC (Enter = leave the network as it is)' '  IP fija para este PC (Enter = dejar la red como está)')
             if (Test-IPv4 $ipNew) { $selected.Net.IP = $ipNew.Trim(); $selected.IPSource = 'typed' }
         }
@@ -220,13 +227,23 @@ try {
 
     # ------------------------------------------- fases
     Write-Phase (L 'PHASE 1 - BASE SYSTEM' 'FASE 1 - SISTEMA BASE')
-    foreach ($s in @('Invoke-TimeSetup', 'Invoke-Rename', 'Invoke-NetworkSetup', 'Invoke-IpTrackerFirewall', 'Invoke-WindowsUpdateSetup')) { Invoke-Step $s $selected }
+    if ($KeepRemoteAccess) {
+        Invoke-Step 'Invoke-TimeSetup' $selected
+        Write-Skip (L 'Network, IP, IP Tracker firewall and computer rename held unchanged to protect the remote session.' 'Red, IP, firewall del IP Tracker y nombre del equipo quedan sin cambios para proteger la sesión remota.')
+        Invoke-Step 'Invoke-WindowsUpdateSetup' $selected
+    } else {
+        foreach ($s in @('Invoke-TimeSetup', 'Invoke-Rename', 'Invoke-NetworkSetup', 'Invoke-IpTrackerFirewall', 'Invoke-WindowsUpdateSetup')) { Invoke-Step $s $selected }
+    }
     Write-Phase (L 'PHASE 2 - CLEAN-UP AND SETTINGS' 'FASE 2 - LIMPIEZA Y AJUSTES')
-    foreach ($s in @('Invoke-PcTuning', 'Invoke-RemoveJunk')) { Invoke-Step $s $selected }
+    if ($KeepRemoteAccess) { Write-Skip (L 'PC / network tuning held unchanged to protect the remote session.' 'Los ajustes del PC y la red quedan sin cambios para proteger la sesión remota.') }
+    else { Invoke-Step 'Invoke-PcTuning' $selected }
+    Invoke-Step 'Invoke-RemoveJunk' $selected
     Write-Phase (L 'PHASE 3 - PROGRAMS' 'FASE 3 - PROGRAMAS')
     Invoke-Step 'Invoke-InstallPrograms' $selected
     Write-Phase (L 'PHASE 4 - CONFIGURATION' 'FASE 4 - CONFIGURACIÓN')
-    foreach ($s in @('Invoke-RemoteAccess', 'Invoke-AudioSetup')) { Invoke-Step $s $selected }
+    if ($KeepRemoteAccess) { Write-Skip (L 'RustDesk installation and configuration held unchanged to protect the remote session.' 'La instalación y configuración de RustDesk quedan sin cambios para proteger la sesión remota.') }
+    else { Invoke-Step 'Invoke-RemoteAccess' $selected }
+    Invoke-Step 'Invoke-AudioSetup' $selected
     if ($selected.Type -eq 'Table') {
         if (-not $Auto -and -not $Unattended) { $installScarlett = Read-ScarlettInstallChoice }
         if ($installScarlett) {
@@ -242,7 +259,8 @@ try {
     Invoke-Step 'Invoke-Verification' $selected
     # nombres e inicio de sesion, lo ultimo: renombrar la cuenta en uso deja a Windows sin reconocerla hasta reiniciar
     Write-Phase (L 'PHASE 7 - NAMES AND LOGIN' 'FASE 7 - NOMBRES E INICIO DE SESIÓN')
-    foreach ($s in @('Invoke-RenameApply', 'Invoke-LoginSetup')) { Invoke-Step $s $selected }
+    if ($KeepRemoteAccess) { Write-Skip (L 'Computer / account rename and automatic login held unchanged; restart is disabled for this run.' 'El nombre del equipo/cuenta y el inicio automático quedan sin cambios; el reinicio está desactivado en esta ejecución.') }
+    else { foreach ($s in @('Invoke-RenameApply', 'Invoke-LoginSetup')) { Invoke-Step $s $selected } }
     $Secrets.RustDesk = $null; $Secrets.PanelPin = $null; $Secrets.RemoteKey = $null; $Secrets.ScarlettInvitation = $null
     $script:Auto = [bool]$Unattended    # la pregunta de reiniciar se hace siempre (salvo -Unattended)
     Invoke-Finish
