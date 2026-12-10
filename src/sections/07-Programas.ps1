@@ -439,18 +439,35 @@ function Install-KermaPackage($key, $p) {
             if ($installed -and $p.NoUpdate) { Write-Ok ((L '{0}: already installed.' '{0}: ya estaba instalado.') -f $p.Name); return }
         }
         if ($installed) { Update-WingetPackage $key $p; return }
+        $cleanEligible = $script:SandboxCleanMode -and $script:KermaCleanAllowedPackages.ContainsKey([string]$p.Id) -and
+            $script:KermaCleanAllowedPackages[[string]$p.Id].SetupName -ceq [string]$p.Name
         $base = @('install', '--id', $p.Id, '--exact', '--source', 'winget', '--silent', '--accept-package-agreements', '--accept-source-agreements', '--disable-interactivity')
+        if ($cleanEligible) { $base += '--no-upgrade' }
         if ($p.Override) { $base += @('--override', $p.Override) }
+        $cleanSnapshot = @()
+        $cleanWasAbsent = $false
+        if ($cleanEligible) {
+            $registryName = $script:KermaCleanAllowedPackages[[string]$p.Id].RegistryName
+            $cleanSnapshot = @(Get-CleanUninstallSnapshot $registryName)
+            $preInstall = Invoke-Native $script:Winget @('list', '--id', $p.Id, '--exact', '--source', 'winget', '--scope', 'machine', '--accept-source-agreements', '--disable-interactivity')
+            $cleanWasAbsent = ($preInstall.ExitCode -eq -1978335212 -and $cleanSnapshot.Count -eq 0)
+        }
         Write-Host ((L '  Installing {0} (winget {1})...' '  Instalando {0} (winget {1})...') -f $p.Name, $p.Id)
         Write-Note (L '  (winget shows its own download bar below; big programs can take several minutes)' '  (winget enseña abajo su barra de descarga; los programas grandes pueden tardar varios minutos)')
         $r = Invoke-WingetLive $key ($base + @('--scope', 'machine'))
+        $machineInstallSucceeded = ($r.ExitCode -eq 0 -and -not $r.TimedOut)
         if ($r.ExitCode -ne 0 -and -not $r.TimedOut -and -not ($p.Check -and (Test-Path -LiteralPath $p.Check))) {
             # algunos paquetes no tienen instalador para todo el equipo: probar el normal
             $r = Invoke-WingetLive $key $base
         }
+        $machineListed = $false
+        if ($cleanEligible) {
+            $machineListed = (Invoke-Native $script:Winget @('list', '--id', $p.Id, '--exact', '--source', 'winget', '--scope', 'machine', '--accept-source-agreements', '--disable-interactivity')).ExitCode -eq 0
+        }
         $listed = (Invoke-Native $script:Winget @('list', '--id', $p.Id, '--exact', '--source', 'winget', '--accept-source-agreements', '--disable-interactivity')).ExitCode -eq 0
         $ok = if ($p.Check) { Test-Path -LiteralPath $p.Check } else { $listed }
         if ($ok -or $listed) {
+            if ($cleanEligible) { Add-KermaCleanOwnedPackage ([string]$p.Id) ([string]$p.Name) $cleanSnapshot $cleanWasAbsent $machineInstallSucceeded $machineListed }
             Write-Ok ((L '{0} installed.' '{0} instalado.') -f $p.Name)
             if ($p.Restart) { $State.NeedsRestart = $true }
             Add-Change ((L 'Installed: {0}' 'Instalado: {0}') -f $p.Name)

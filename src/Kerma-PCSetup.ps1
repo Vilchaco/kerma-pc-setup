@@ -169,6 +169,8 @@ try {
         $selected = if ($n -eq $PCs.Count) { New-AdHocPC } else { $PCs[$n] }
     }
     $script:Prof = $Profiles[$selected.Profile]
+    $script:SandboxCleanMode = ($selected.Key -eq 'SBX01' -and $selected.Game -eq 'sandbox' -and $selected.Profile -eq 'Table')
+    if ($script:SandboxCleanMode) { Invoke-Step 'Install-SandboxCleanTool' $selected }
 
     # ------------------------------------------- fase 0: comprobaciones previas
     Write-Phase (L 'PHASE 0 - CHECKS' 'FASE 0 - COMPROBACIONES')
