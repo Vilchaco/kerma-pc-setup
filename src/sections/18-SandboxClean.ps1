@@ -1,9 +1,16 @@
 # Sandbox-only clean tool. The ownership ledger is written only for verified fresh installs.
 $script:KermaCleanAllowedPackages = @{
-    'Google.Chrome.EXE' = @{ SetupName = 'Google Chrome'; RegistryName = 'Google Chrome' }
-    'Elgato.StreamDeck' = @{ SetupName = 'Stream Deck'; RegistryName = 'Stream Deck' }
-    'OBSProject.OBSStudio' = @{ SetupName = 'OBS Studio'; RegistryName = 'OBS Studio' }
-    'FocusriteAudioEngineeringLtd.FocusriteControl2' = @{ SetupName = 'Focusrite Control 2 (Scarlett)'; RegistryName = 'Focusrite Control 2' }
+    'Google.Chrome.EXE' = @{ SetupName = 'Google Chrome'; RegistryName = 'Google Chrome'; RegistryPattern = '^Google Chrome$' }
+    'Elgato.StreamDeck' = @{ SetupName = 'Stream Deck'; RegistryName = 'Stream Deck'; RegistryPattern = '^(?:Stream Deck|Elgato Stream Deck)$'; Publishers = @('Corsair Memory, Inc.') }
+    'OBSProject.OBSStudio' = @{ SetupName = 'OBS Studio'; RegistryName = 'OBS Studio'; RegistryPattern = '^OBS Studio$' }
+    'FocusriteAudioEngineeringLtd.FocusriteControl2' = @{ SetupName = 'Focusrite Control 2 (Scarlett)'; RegistryName = 'Focusrite Control 2'; RegistryPattern = '^Focusrite Control 2(?: [0-9]+(?:\.[0-9]+){1,3})?$'; Publishers = @('Focusrite Audio Engineering Ltd.') }
+}
+
+function Test-CleanRegistryPackage($entry, [string]$packageId) {
+    if (-not $entry -or -not $script:KermaCleanAllowedPackages.ContainsKey($packageId)) { return $false }
+    $expected = $script:KermaCleanAllowedPackages[$packageId]
+    if ([string]$entry.DisplayName -cnotmatch $expected.RegistryPattern) { return $false }
+    return (-not $expected.Publishers -or @($expected.Publishers | Where-Object { $_ -ceq [string]$entry.Publisher }).Count -eq 1)
 }
 
 function Move-CleanFileAtomic([string]$temporary, [string]$destination) {
@@ -34,7 +41,7 @@ function Assert-CleanInstallPath([string]$path, [bool]$directory) {
     }
 }
 
-function Get-CleanUninstallSnapshot([string]$displayName) {
+function Get-CleanUninstallSnapshot([string]$packageId) {
     $paths = @(
         'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*',
         'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*'
@@ -42,7 +49,7 @@ function Get-CleanUninstallSnapshot([string]$displayName) {
     $found = @()
     foreach ($path in $paths) {
         $found += @(Get-ItemProperty -Path $path -ErrorAction SilentlyContinue | Where-Object {
-            $_.DisplayName -ceq $displayName -and $_.Publisher -and $_.PSChildName
+            $_.Publisher -and $_.PSChildName -and (Test-CleanRegistryPackage $_ $packageId)
         } | ForEach-Object {
             [ordered]@{
                 registryKey = [string]$_.PSChildName
@@ -61,12 +68,11 @@ function Add-KermaCleanOwnedPackage([string]$packageId, [string]$setupName, $bef
     if (-not $wasAbsent -or -not $machineInstallSucceeded -or -not $machineListed -or
         -not $script:KermaCleanAllowedPackages.ContainsKey($packageId) -or
         $script:KermaCleanAllowedPackages[$packageId].SetupName -cne $setupName) { return }
-    $displayName = $script:KermaCleanAllowedPackages[$packageId].RegistryName
     $cleanRoot = Join-Path $env:ProgramData 'Kerma\clean'
     $ledgerPath = Join-Path $cleanRoot 'installed-packages.json'
     if (-not (Test-Path -LiteralPath $cleanRoot -PathType Container)) { return }
     if ((Get-Item -LiteralPath $cleanRoot -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) { return }
-    $after = @(Get-CleanUninstallSnapshot $displayName)
+    $after = @(Get-CleanUninstallSnapshot $packageId)
     $beforeKeys = @($before | ForEach-Object { [string]$_.registryKey })
     $created = @($after | Where-Object { $beforeKeys -notcontains [string]$_.registryKey })
     if ($created.Count -ne 1) { return }

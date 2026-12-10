@@ -1,4 +1,4 @@
-[CmdletBinding()]
+﻿[CmdletBinding()]
 param([switch]$SetPassword)
 
 $ErrorActionPreference = 'Stop'
@@ -10,10 +10,10 @@ $logPath = Join-Path $cleanRoot 'clean.log'
 $dataRoot = Join-Path $env:ProgramData 'Kerma'
 $script:securePathsValidated = $false
 $script:KermaCleanAllowedPackages = @{
-    'Google.Chrome.EXE' = @{ SetupName = 'Google Chrome'; RegistryName = 'Google Chrome' }
-    'Elgato.StreamDeck' = @{ SetupName = 'Stream Deck'; RegistryName = 'Stream Deck' }
-    'OBSProject.OBSStudio' = @{ SetupName = 'OBS Studio'; RegistryName = 'OBS Studio' }
-    'FocusriteAudioEngineeringLtd.FocusriteControl2' = @{ SetupName = 'Focusrite Control 2 (Scarlett)'; RegistryName = 'Focusrite Control 2' }
+    'Google.Chrome.EXE' = @{ SetupName = 'Google Chrome'; RegistryName = 'Google Chrome'; RegistryPattern = '^Google Chrome$' }
+    'Elgato.StreamDeck' = @{ SetupName = 'Stream Deck'; RegistryName = 'Stream Deck'; RegistryPattern = '^(?:Stream Deck|Elgato Stream Deck)$'; Publishers = @('Corsair Memory, Inc.') }
+    'OBSProject.OBSStudio' = @{ SetupName = 'OBS Studio'; RegistryName = 'OBS Studio'; RegistryPattern = '^OBS Studio$' }
+    'FocusriteAudioEngineeringLtd.FocusriteControl2' = @{ SetupName = 'Focusrite Control 2 (Scarlett)'; RegistryName = 'Focusrite Control 2'; RegistryPattern = '^Focusrite Control 2(?: [0-9]+(?:\.[0-9]+){1,3})?$'; Publishers = @('Focusrite Audio Engineering Ltd.') }
 }
 function Write-CleanLog([string]$message) {
     try { Add-Content -LiteralPath $logPath -Value ('{0:u} {1}' -f (Get-Date), $message) -Encoding UTF8 } catch { }
@@ -134,11 +134,17 @@ function Get-KermaUninstallEntries {
         }
     }
 }
+function Test-KermaAllowedRegistryEntry($entry, [string]$packageId) {
+    if (-not $entry -or -not $script:KermaCleanAllowedPackages.ContainsKey($packageId)) { return $false }
+    $expected = $script:KermaCleanAllowedPackages[$packageId]
+    if ([string]$entry.displayName -cnotmatch $expected.RegistryPattern) { return $false }
+    return (-not $expected.Publishers -or @($expected.Publishers | Where-Object { $_ -ceq [string]$entry.publisher }).Count -eq 1)
+}
 function Test-OwnedAppStillMatches($entry) {
     if (-not $entry.registryKey -or -not $entry.registryPath -or -not $entry.displayName -or -not $entry.publisher -or
         -not $entry.displayVersion -or -not $script:KermaCleanAllowedPackages.ContainsKey([string]$entry.packageId)) { return $false }
     $expected = $script:KermaCleanAllowedPackages[[string]$entry.packageId]
-    if ($entry.scope -ne 'machine' -or $entry.displayName -cne $expected.RegistryName) { return $false }
+    if ($entry.scope -ne 'machine' -or -not (Test-KermaAllowedRegistryEntry $entry ([string]$entry.packageId))) { return $false }
     $match = @(Get-KermaUninstallEntries | Where-Object {
         $_.registryPath -ieq [string]$entry.registryPath -and $_.registryKey -ieq [string]$entry.registryKey -and
         $_.displayName -ceq [string]$entry.displayName -and $_.publisher -ceq [string]$entry.publisher -and
@@ -209,7 +215,7 @@ function Get-CleanPlan {
     $ownedIds = @($ledger | ForEach-Object { [string]$_.packageId })
     foreach ($id in $script:KermaCleanAllowedPackages.Keys) {
         $expected = $script:KermaCleanAllowedPackages[$id]
-        $registered = @(Get-KermaUninstallEntries | Where-Object { $_.displayName -ceq $expected.RegistryName })
+        $registered = @(Get-KermaUninstallEntries | Where-Object { Test-KermaAllowedRegistryEntry $_ $id })
         $wingetExe = if (Get-Command winget.exe -ErrorAction SilentlyContinue) { (Get-Command winget.exe).Source } else { Join-Path $env:LOCALAPPDATA 'Microsoft\WindowsApps\winget.exe' }
         $packageState = Test-WinGetMachinePackage $wingetExe $id
         if ($packageState -eq 'Unknown') { Write-Warning ('Could not verify WinGet state for ' + $id + '; it will not be removed.') }
@@ -290,7 +296,7 @@ function Invoke-KermaClean {
         if ($item.Type -eq 'App') {
             $entry = $item.Entry
             $id = [string]$item.PackageId
-            $registration = @(Get-KermaUninstallEntries | Where-Object { $_.displayName -ceq $script:KermaCleanAllowedPackages[$id].RegistryName })
+            $registration = @(Get-KermaUninstallEntries | Where-Object { Test-KermaAllowedRegistryEntry $_ $id })
             $stillMatches = if ($item.Legacy) { $registration.Count -eq 1 } else { Test-OwnedAppStillMatches $entry }
             if (-not $stillMatches -or (Test-WinGetMachinePackage $wingetExe $id) -cne 'Present') {
                 Write-CleanLog ('Installed app identity changed; skipped: ' + $id)
@@ -308,7 +314,7 @@ function Invoke-KermaClean {
             $result = & $wingetExe @args 2>&1
             $uninstallExitCode = $LASTEXITCODE
             $remaining = Test-WinGetMachinePackage $wingetExe $id
-            $registryRemaining = if ($item.Legacy) { @(Get-KermaUninstallEntries | Where-Object { $_.displayName -ceq $script:KermaCleanAllowedPackages[$id].RegistryName }).Count -gt 0 } else { Test-OwnedAppStillMatches $entry }
+            $registryRemaining = if ($item.Legacy) { @(Get-KermaUninstallEntries | Where-Object { Test-KermaAllowedRegistryEntry $_ $id }).Count -gt 0 } else { Test-OwnedAppStillMatches $entry }
             if ($uninstallExitCode -ne 0 -or $registryRemaining -or $remaining -cne 'Absent') {
                 Write-CleanLog ('Uninstall failed or app remains: ' + $id + ', exit=' + $uninstallExitCode)
                 $failures++

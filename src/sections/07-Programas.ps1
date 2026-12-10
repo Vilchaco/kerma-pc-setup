@@ -447,8 +447,7 @@ function Install-KermaPackage($key, $p) {
         $cleanSnapshot = @()
         $cleanWasAbsent = $false
         if ($cleanEligible) {
-            $registryName = $script:KermaCleanAllowedPackages[[string]$p.Id].RegistryName
-            $cleanSnapshot = @(Get-CleanUninstallSnapshot $registryName)
+            $cleanSnapshot = @(Get-CleanUninstallSnapshot ([string]$p.Id))
             $preInstall = Invoke-Native $script:Winget @('list', '--id', $p.Id, '--exact', '--source', 'winget', '--scope', 'machine', '--accept-source-agreements', '--disable-interactivity')
             $cleanWasAbsent = ($preInstall.ExitCode -eq -1978335212 -and $cleanSnapshot.Count -eq 0)
         }
