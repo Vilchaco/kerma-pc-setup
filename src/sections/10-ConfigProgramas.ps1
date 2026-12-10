@@ -232,7 +232,7 @@ function Get-StreamDeckProfileFolder([string]$file) {
 
 # Sandbox: las teclas de la pantalla principal llevan "KERMA:<juego>" en ProfileUUID; aqui se
 # cambia por la carpeta real del perfil de ese juego y DeviceUUID por el Stream Deck del PC.
-# En los perfiles de juego ($s.Menu) la tecla 4,0 (EMERGENCY) pasa a ser MENU, que vuelve
+# En los perfiles de juego ($s.Menu) la tecla 4,0 (EMERGENCY) pasa a ser JUEGOS, que vuelve
 # a la pantalla principal. Los perfiles de las mesas no se tocan: solo esta copia.
 function Set-StreamDeckSandboxKeys([string]$dir, [string]$dev, [hashtable]$s) {
     $utf8 = New-Object Text.UTF8Encoding $false
@@ -255,7 +255,7 @@ function Set-StreamDeckSandboxKeys([string]$dir, [string]$dev, [hashtable]$s) {
     $key = ('{"ActionID":"' + [guid]::NewGuid() + '","LinkedTitle":true,"Name":"Switch Profile","Plugin":{"Name":"Switch Profile","UUID":"' + $rot +
         '","Version":"1.0"},"Resources":null,"Settings":{"DeviceUUID":"' + $dev + '","ProfileUUID":"' + $s.Menu +
         '"},"State":0,"States":[{"FontFamily":"","FontSize":12,"FontStyle":"","FontUnderline":false,"Image":"Images/' + $img +
-        '.png","OutlineThickness":2,"ShowTitle":false,"Title":"MENU","TitleAlignment":"bottom","TitleColor":"#ffffff"}],"UUID":"' + $rot + '"}') | ConvertFrom-Json
+        '.png","OutlineThickness":2,"ShowTitle":false,"Title":"JUEGOS","TitleAlignment":"bottom","TitleColor":"#ffffff"}],"UUID":"' + $rot + '"}') | ConvertFrom-Json
     $ctl = @($page.Controllers)[0]
     if ($null -eq $ctl.Actions) { $ctl.Actions = New-Object PSObject }
     $ctl.Actions | Add-Member -NotePropertyName '4,0' -NotePropertyValue $key -Force
@@ -264,7 +264,7 @@ function Set-StreamDeckSandboxKeys([string]$dir, [string]$dev, [hashtable]$s) {
 
 # Varios juegos en un PC (Sandbox del training room): un perfil de Stream Deck por juego,
 # cada uno en su carpeta, mas la pantalla principal (sandbox.streamDeckProfile) que cambia
-# entre ellos; en cada juego, MENU (en lugar de EMERGENCY) vuelve a ella.
+# entre ellos; en cada juego, JUEGOS (en lugar de EMERGENCY) vuelve a ella.
 # Los perfiles con el mismo nombre (dos juegos con el mismo perfil) se instalan una vez.
 # Los de otros nombres se quitan, como en las mesas; el primero va donde estaba el
 # "Default Profile", que es el que muestra el aparato.
@@ -352,7 +352,7 @@ function Install-StreamDeckSet($pc, [string]$exe, [string]$assets, [string]$stam
     if (-not $failed.Count) {
         Set-Content -LiteralPath $hashFile -Value $hash -Encoding Ascii
         if ($hasMenu) {
-            Write-Note (L '  On the Stream Deck: the main screen picks the table; MENU (top right) goes back to it.' '  En el Stream Deck: la pantalla principal elige la mesa y MENÚ (arriba a la derecha) vuelve a ella.')
+            Write-Note (L '  On the Stream Deck, select the game profile after opening the game. JUEGOS (top right) returns to Sandbox.' '  En el Stream Deck, elige el perfil después de abrir el juego. JUEGOS (arriba a la derecha) vuelve a Sandbox.')
         } else {
             Write-Note (L '  The Stream Deck shows one profile at a time: to practise another table, pick its profile in the Stream Deck app.' '  El Stream Deck muestra un perfil cada vez: para practicar otra mesa, elige su perfil en la app de Stream Deck.')
         }
