@@ -4,14 +4,22 @@
 
 function Initialize-AudioModule {
     if (Get-Module -ListAvailable -Name AudioDeviceCmdlets) { Import-Module AudioDeviceCmdlets; return $true }
-    try {
-        Install-PackageProvider -Name NuGet -MinimumVersion 2.8.5.201 -Force -Scope AllUsers | Out-Null
-        Install-Module -Name AudioDeviceCmdlets -Repository PSGallery -Force -Scope AllUsers -AllowClobber
-        Import-Module AudioDeviceCmdlets
-        return $true
-    } catch {
-        Write-Warn ((L 'Could not install the audio module (AudioDeviceCmdlets): {0}' 'No se pudo instalar el módulo de audio (AudioDeviceCmdlets): {0}') -f $_.Exception.Message)
-        return $false
+    for ($attempt = 1; $attempt -le 2; $attempt++) {
+        try {
+            Install-PackageProvider -Name NuGet -MinimumVersion 2.8.5.201 -Force -Scope AllUsers -ErrorAction Stop | Out-Null
+            Install-Module -Name AudioDeviceCmdlets -Repository PSGallery -Force -Scope AllUsers -AllowClobber -ErrorAction Stop
+            Import-Module AudioDeviceCmdlets -ErrorAction Stop
+            return $true
+        } catch {
+            $failure = $_
+            if ($attempt -eq 1) {
+                Write-Warn ((L 'Audio module installation failed; retrying once in 5 seconds: {0}' 'Falló la instalación del módulo de audio; se reintentará una vez en 5 segundos: {0}') -f $failure.Exception.Message)
+                Start-Sleep -Seconds 5
+                continue
+            }
+            Write-Warn ((L 'Could not install the audio module (AudioDeviceCmdlets) from PSGallery: {0}. Check internet access, TLS, and PSGallery availability, then rerun the audio step.' 'No se pudo instalar el módulo de audio (AudioDeviceCmdlets) desde PSGallery: {0}. Revisa el acceso a internet, TLS y la disponibilidad de PSGallery; después vuelve a ejecutar el paso de audio.') -f $failure.Exception.Message)
+            return $false
+        }
     }
 }
 

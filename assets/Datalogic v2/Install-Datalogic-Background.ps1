@@ -41,10 +41,18 @@ try {
 $arguments = "`"$powershell`" `"$bridgePath`" `"$PortName`" 460800 750"
 
 $action = New-ScheduledTaskAction -Execute $launcherPath -Argument $arguments -WorkingDirectory $PSScriptRoot
-$userIdentity = "$env:USERDOMAIN\$env:USERNAME"
-$userSid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
-$trigger = New-ScheduledTaskTrigger -AtLogOn -User $userSid
-$principal = New-ScheduledTaskPrincipal -UserId $userSid -LogonType Interactive -RunLevel Limited
+$windowsIdentity = [Security.Principal.WindowsIdentity]::GetCurrent()
+$userSid = $windowsIdentity.User
+$userIdentity = [string]$windowsIdentity.Name
+if ([string]::IsNullOrWhiteSpace($userIdentity) -or $userIdentity -notmatch '\\') {
+    try { $userIdentity = $userSid.Translate([Security.Principal.NTAccount]).Value }
+    catch { throw "Could not resolve the current interactive Windows account for the scheduled task: $($_.Exception.Message)" }
+}
+if ([string]::IsNullOrWhiteSpace($userIdentity) -or $userIdentity -notmatch '\\') {
+    throw "The current Windows account did not resolve to a domain-qualified identity; refusing to register a task for an ambiguous account."
+}
+$trigger = New-ScheduledTaskTrigger -AtLogOn -User $userIdentity
+$principal = New-ScheduledTaskPrincipal -UserId $userIdentity -LogonType Interactive -RunLevel Limited
 $settings = New-ScheduledTaskSettingsSet `
     -MultipleInstances IgnoreNew `
     -RestartCount 3 `
@@ -53,8 +61,15 @@ $settings = New-ScheduledTaskSettingsSet `
     -StartWhenAvailable
 
 Register-ScheduledTask -TaskName $taskName -Action $action -Trigger $trigger -Principal $principal -Settings $settings -Description "Types Matrix120 card reads into the active application for the signed-in user." -Force | Out-Null
+$registeredTask = Get-ScheduledTask -TaskName $taskName -ErrorAction Stop
+$registeredPrincipal = [string]$registeredTask.Principal.UserId
+try { $registeredSid = (New-Object Security.Principal.NTAccount($registeredPrincipal)).Translate([Security.Principal.SecurityIdentifier]).Value }
+catch { $registeredSid = $registeredPrincipal }
+if ($registeredSid -cne $userSid.Value -or $registeredTask.Principal.LogonType -ne 'Interactive') {
+    throw "Task Scheduler registered '$taskName' with an unexpected identity or logon type. Expected the current interactive user '$userIdentity'."
+}
 Start-ScheduledTask -TaskName $taskName
-$taskState = (Get-ScheduledTask -TaskName $taskName).State
+$taskState = (Get-ScheduledTask -TaskName $taskName -ErrorAction Stop).State
 Write-Host "Task installed for $userIdentity on $PortName. The no-console launcher starts PowerShell without creating a console window. Start requested; Task Scheduler may take a moment to launch it."
 Write-Host "Task Scheduler state reported now: $taskState (this does not confirm the serial connection)."
 Write-Host "Task: $taskName"

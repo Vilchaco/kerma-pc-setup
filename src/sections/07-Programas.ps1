@@ -143,7 +143,7 @@ function Invoke-WingetLive([string]$key, [string[]]$arguments) {
         Get-Process -Name 'msiexec' -ErrorAction SilentlyContinue | Where-Object { try { $_.StartTime -gt $proc.StartTime } catch { $false } } | Stop-Process -Force -ErrorAction SilentlyContinue
         Write-Host ''
         Write-Warn ((L 'winget took more than {0} min - stopped.' 'winget tardó más de {0} min: cortado.') -f $WingetTimeoutMin)
-        return @{ ExitCode = -1; Code = (L 'timeout' 'tiempo agotado'); Tail = ''; TimedOut = $true }
+        return @{ ExitCode = -1; Code = (L 'timeout' 'tiempo agotado'); Tail = ''; TimedOut = $true; LogPath = $log }
     }
     $code = $proc.ExitCode
     if ($null -eq $code) { $code = -1 }
@@ -151,7 +151,7 @@ function Invoke-WingetLive([string]$key, [string[]]$arguments) {
     if ($code -ne 0 -and (Test-Path -LiteralPath $log)) {
         $tail = ((Get-Content -LiteralPath $log -Tail 8 -ErrorAction SilentlyContinue) | ForEach-Object { '    ' + $_ }) -join [Environment]::NewLine
     }
-    return @{ ExitCode = $code; Code = ('{0} (0x{1:X8})' -f $code, $code); Tail = $tail }
+    return @{ ExitCode = $code; Code = ('{0} (0x{1:X8})' -f $code, $code); Tail = $tail; LogPath = $log }
 }
 
 # Programa instalado segun "Programas y caracteristicas" (DisplayName con comodines)
@@ -466,12 +466,20 @@ function Install-KermaPackage($key, $p) {
         $listed = (Invoke-Native $script:Winget @('list', '--id', $p.Id, '--exact', '--source', 'winget', '--accept-source-agreements', '--disable-interactivity')).ExitCode -eq 0
         $ok = if ($p.Check) { Test-Path -LiteralPath $p.Check } else { $listed }
         if ($ok -or $listed) {
-            if ($cleanEligible) { Add-KermaCleanOwnedPackage ([string]$p.Id) ([string]$p.Name) $cleanSnapshot $cleanWasAbsent $machineInstallSucceeded $machineListed }
+            if ($cleanEligible) {
+                try { Add-KermaCleanOwnedPackage ([string]$p.Id) ([string]$p.Name) $cleanSnapshot $cleanWasAbsent $machineInstallSucceeded $machineListed }
+                catch { Write-Warn ((L '{0} installed, but Sandbox Clean could not record ownership: {1}' '{0} se instaló, pero Sandbox Clean no pudo registrar su propiedad: {1}') -f $p.Name, $_.Exception.Message) }
+            }
             Write-Ok ((L '{0} installed.' '{0} instalado.') -f $p.Name)
             if ($p.Restart) { $State.NeedsRestart = $true }
             Add-Change ((L 'Installed: {0}' 'Instalado: {0}') -f $p.Name)
         } else {
-            Write-Fail ((L '{0} not installed (winget code {1}).' '{0} no se instaló (código de winget {1}).') -f $p.Name, $r.Code)
+            if ($p.Id -eq 'FocusriteAudioEngineeringLtd.FocusriteControl2' -and $r.ExitCode -eq [Convert]::ToInt32('8A150110', 16)) {
+                Write-Fail ((L '{0} failed while installing a required dependency (winget code {1}).' '{0} falló al instalar una dependencia requerida (código de winget {1}).') -f $p.Name, $r.Code)
+            } else {
+                Write-Fail ((L '{0} not installed (winget code {1}).' '{0} no se instaló (código de winget {1}).') -f $p.Name, $r.Code)
+            }
+            if ($r.LogPath) { Write-Note ((L '  WinGet diagnostic log: {0}' '  Registro de diagnóstico de WinGet: {0}') -f $r.LogPath) }
             if ($r.Tail) { Write-Host $r.Tail }
             # plan B: el .msi oficial del fabricante (Chrome en el MCR: winget fallo en 4 s)
             if ($p.FallbackMsi) {

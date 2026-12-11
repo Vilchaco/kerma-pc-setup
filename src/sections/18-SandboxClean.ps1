@@ -14,7 +14,7 @@ function Test-CleanRegistryPackage($entry, [string]$packageId) {
 }
 
 function Move-CleanFileAtomic([string]$temporary, [string]$destination) {
-    if (Test-Path -LiteralPath $destination -PathType Leaf) { [IO.File]::Replace($temporary, $destination, $null) }
+    if (Test-Path -LiteralPath $destination -PathType Leaf) { [IO.File]::Replace($temporary, $destination, [NullString]::Value) }
     else { [IO.File]::Move($temporary, $destination) }
 }
 
