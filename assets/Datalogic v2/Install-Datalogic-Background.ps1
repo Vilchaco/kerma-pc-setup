@@ -63,10 +63,30 @@ $settings = New-ScheduledTaskSettingsSet `
 Register-ScheduledTask -TaskName $taskName -Action $action -Trigger $trigger -Principal $principal -Settings $settings -Description "Types Matrix120 card reads into the active application for the signed-in user." -Force | Out-Null
 $registeredTask = Get-ScheduledTask -TaskName $taskName -ErrorAction Stop
 $registeredPrincipal = [string]$registeredTask.Principal.UserId
-try { $registeredSid = (New-Object Security.Principal.NTAccount($registeredPrincipal)).Translate([Security.Principal.SecurityIdentifier]).Value }
-catch { $registeredSid = $registeredPrincipal }
-if ($registeredSid -cne $userSid.Value -or $registeredTask.Principal.LogonType -ne 'Interactive') {
-    throw "Task Scheduler registered '$taskName' with an unexpected identity or logon type. Expected the current interactive user '$userIdentity'."
+function Get-DatalogicAccountSid([string]$accountName) {
+    try { return (New-Object Security.Principal.NTAccount($accountName)).Translate([Security.Principal.SecurityIdentifier]).Value }
+    catch { return $null }
+}
+function Resolve-DatalogicTaskIdentitySid([string]$candidate, [string]$authority, [string]$operatorName) {
+    if ([string]::IsNullOrWhiteSpace($candidate)) { return $null }
+    if ($candidate -match '^S-\d-') { return $candidate }
+    if ($candidate -notmatch '\\') {
+        if ($candidate -ine $operatorName) { return $null }
+        $candidate = "$authority\$candidate"
+    }
+    return Get-DatalogicAccountSid $candidate
+}
+$identitySeparator = $userIdentity.IndexOf('\')
+$expectedAuthority = $userIdentity.Substring(0, $identitySeparator)
+$expectedOperatorName = $userIdentity.Substring($identitySeparator + 1)
+$registeredSid = Resolve-DatalogicTaskIdentitySid $registeredPrincipal $expectedAuthority $expectedOperatorName
+$registeredTriggers = @($registeredTask.Triggers)
+$registeredTriggerUser = if ($registeredTriggers.Count -eq 1) { [string]$registeredTriggers[0].UserId } else { '' }
+$registeredTriggerType = if ($registeredTriggers.Count -eq 1) { [string]$registeredTriggers[0].CimClass.CimClassName } else { '' }
+$registeredTriggerSid = Resolve-DatalogicTaskIdentitySid $registeredTriggerUser $expectedAuthority $expectedOperatorName
+if ($registeredSid -cne $userSid.Value -or $registeredTask.Principal.LogonType -ne 'Interactive' -or
+    $registeredTriggers.Count -ne 1 -or $registeredTriggerType -notmatch 'LogonTrigger' -or $registeredTriggerSid -cne $userSid.Value) {
+    throw "Task Scheduler registered '$taskName' with an unexpected identity or trigger. Expected interactive '$userIdentity' ($($userSid.Value)); actual principal='$registeredPrincipal', logonType='$($registeredTask.Principal.LogonType)', triggerType='$registeredTriggerType', triggerUser='$registeredTriggerUser'."
 }
 Start-ScheduledTask -TaskName $taskName
 $taskState = (Get-ScheduledTask -TaskName $taskName -ErrorAction Stop).State
