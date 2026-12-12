@@ -33,6 +33,18 @@ function Stop-Update([string]$message) {
     Write-UpdateLog $message
     exit 1
 }
+function Save-InstalledState([string]$version, [string]$hash) {
+    $stateFile = Join-Path $base 'installed.json'
+    $stateBackup = Join-Path $base 'installed.json.previous'
+    $stateTemp = Join-Path $base ('installed-' + [guid]::NewGuid() + '.tmp')
+    try {
+        ([ordered]@{ component = 'sandbox-status-collector'; version = $version; sha256 = $hash; updatedAt = (Get-Date).ToUniversalTime().ToString('o') } | ConvertTo-Json -Compress) | Set-Content -LiteralPath $stateTemp -Encoding ASCII
+        if (Test-Path -LiteralPath $stateFile) { [IO.File]::Replace($stateTemp, $stateFile, $stateBackup) }
+        else { [IO.File]::Move($stateTemp, $stateFile) }
+    } finally {
+        if (Test-Path -LiteralPath $stateTemp) { Remove-Item -LiteralPath $stateTemp -Force -ErrorAction SilentlyContinue }
+    }
+}
 
 try {
     Assert-SecurePath $data $true
@@ -97,14 +109,19 @@ try {
     $installed = $null
     if (Test-Path -LiteralPath $stateFile -PathType Leaf) {
         try { $installed = Get-Content -LiteralPath $stateFile -Raw | ConvertFrom-Json } catch { Stop-Update 'Installed component state is invalid.' }
-    } else {
-        $baselineVersion = [version]$pc.script_version
-        if ($approvedVersion -le $baselineVersion) { exit 0 }
+        if ($installed.component -ne 'sandbox-status-collector' -or
+            $installed.version -notmatch '^[0-9]+\.[0-9]+\.[0-9]+$' -or
+            $installed.sha256 -notmatch '^[A-Fa-f0-9]{64}$') { Stop-Update 'Installed component state has unsupported fields.' }
     }
     if ($installed -and [version]$installed.version -gt $approvedVersion) { exit 0 }
-    if ($installed -and [version]$installed.version -eq $approvedVersion) {
-        $currentHash = (Get-FileHash -LiteralPath $target -Algorithm SHA256 -ErrorAction Stop).Hash
-        if ($currentHash -eq $approval.collectorSha256.ToUpperInvariant()) { exit 0 }
+    $approvedHash = $approval.collectorSha256.ToUpperInvariant()
+    $currentHash = (Get-FileHash -LiteralPath $target -Algorithm SHA256 -ErrorAction Stop).Hash
+    if ($currentHash -eq $approvedHash) {
+        if (-not $installed -or [version]$installed.version -lt $approvedVersion) {
+            Save-InstalledState ([string]$approval.version) $approvedHash
+            Write-UpdateLog ('Approved collector hash already present; recorded version {0} without replacing the file.' -f $approval.version)
+        }
+        exit 0
     }
 
     $stage = Join-Path $base ('stage-' + [guid]::NewGuid())
@@ -152,13 +169,13 @@ try {
         if (Test-Path -LiteralPath $backup) { Remove-Item -LiteralPath $backup -Force }
         [IO.File]::Replace($stagedFile, $target, $backup)
         try {
-            $stateTemp = Join-Path $base ('installed-' + [guid]::NewGuid() + '.tmp')
-            ([ordered]@{ component = 'sandbox-status-collector'; version = [string]$approval.version; sha256 = [string]$approval.collectorSha256; updatedAt = (Get-Date).ToUniversalTime().ToString('o') } | ConvertTo-Json -Compress) | Set-Content -LiteralPath $stateTemp -Encoding ASCII
-            $stateBackup = Join-Path $base 'installed.json.previous'
-            if (Test-Path -LiteralPath $stateFile) { [IO.File]::Replace($stateTemp, $stateFile, $stateBackup) }
-            else { [IO.File]::Move($stateTemp, $stateFile) }
+            Save-InstalledState ([string]$approval.version) $approvedHash
         } catch {
-            if (Test-Path -LiteralPath $backup) { [IO.File]::Copy($backup, $target, $true) }
+            if (Test-Path -LiteralPath $backup) {
+                $rollbackBackup = Join-Path $base ('rollback-' + [guid]::NewGuid() + '.tmp')
+                try { [IO.File]::Replace($backup, $target, $rollbackBackup) }
+                finally { if (Test-Path -LiteralPath $rollbackBackup) { Remove-Item -LiteralPath $rollbackBackup -Force -ErrorAction SilentlyContinue } }
+            }
             throw
         }
         Write-UpdateLog ('Updated sandbox-status-collector to {0} from approved release.' -f $approval.version)

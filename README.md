@@ -180,6 +180,8 @@ En cualquier PC con una Focusrite conectada se instala también Focusrite Contro
 | Focusrite Control 2 | winget, `FocusriteAudioEngineeringLtd.FocusriteControl2`. Para las Scarlett Solo de tercera generación. |
 | Plugins VST3 | Carpeta [assets/vst3](assets/vst3/README.md) |
 
+Si WinGet falla al descargar el runtime x86 de Visual C++ que requiere Focusrite (código `0x8A150110`), Setup valida e instala el redistribuible oficial de Microsoft y vuelve a intentar Focusrite. En PCs sin salida al dominio de Microsoft, se puede preparar el instalador oficial x86 y definir `KERMA_VCREDIST_X86_PATH` con su ruta antes de ejecutar Setup. El archivo se copia a una carpeta temporal protegida y se valida firma y versión de Microsoft antes de ejecutarlo. No se busca automáticamente en Documentos ni dentro del paquete. Si el runtime pide reiniciar, Focusrite queda aplazado hasta la siguiente ejecución después del reinicio.
+
 Los programas de cada tipo de PC están en `src/config/perfiles.psd1`.
 
 ## Desde la línea de comandos

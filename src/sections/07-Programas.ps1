@@ -387,6 +387,68 @@ function Test-NewerTag([string]$current, [string]$tag) {
     return ($a -ne $b)
 }
 
+# En Sandbox 01 WinGet pudo descargar Focusrite, pero fallo al bajar su dependencia
+# VC++ x86 desde Microsoft (0x8A150110). Instalar el redistribuible desde el enlace
+# oficial y validar su firma permite reintentar el paquete sin depender de ese mirror.
+function Install-FocusriteVCRedistX86 {
+    $stageDir = $null
+    $stageCreated = $false
+    try {
+        $secureRoot = Initialize-KermaDataDir
+        $stageDir = Join-Path $secureRoot ('tmp\focusrite-vcredist-' + [guid]::NewGuid().ToString('N'))
+        New-Item -ItemType Directory -Path $stageDir -ErrorAction Stop | Out-Null
+        $stageCreated = $true
+        $acl = Invoke-Native 'icacls.exe' @($stageDir, '/inheritance:r', '/grant:r', '*S-1-5-18:(OI)(CI)F', '*S-1-5-32-544:(OI)(CI)F')
+        if ($acl.ExitCode -ne 0) { throw (L 'Could not restrict permissions on the temporary installer directory.' 'No se pudieron restringir los permisos de la carpeta temporal del instalador.') }
+
+        $installer = Join-Path $stageDir 'vc_redist.x86.exe'
+        if ($env:KERMA_VCREDIST_X86_PATH) {
+            $source = [IO.Path]::GetFullPath($env:KERMA_VCREDIST_X86_PATH)
+            if (-not (Test-Path -LiteralPath $source -PathType Leaf)) { throw (L 'KERMA_VCREDIST_X86_PATH does not point to a file.' 'KERMA_VCREDIST_X86_PATH no apunta a un archivo.') }
+            Copy-Item -LiteralPath $source -Destination $installer -ErrorAction Stop
+        } else {
+            Invoke-WebRequest -Uri 'https://aka.ms/vc14/vc_redist.x86.exe' -OutFile $installer -UseBasicParsing -TimeoutSec 90 -ErrorAction Stop
+        }
+
+        # Verify the private staged copy, then execute that same path. This avoids
+        # running a mutable shared-cache file after validation.
+        $signature = Get-AuthenticodeSignature -LiteralPath $installer
+        $fileVersion = (Get-Item -LiteralPath $installer -ErrorAction Stop).VersionInfo
+        $productVersion = [version]::new(0, 0)
+        $versionText = ([string]$fileVersion.ProductVersion -split '\s+')[0]
+        $hasVersion = [version]::TryParse($versionText, [ref]$productVersion)
+        if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notmatch '(^|,\s*)CN=Microsoft Corporation(,|$)') {
+            throw (L 'The Visual C++ installer signature is not valid for Microsoft.' 'La firma del instalador de Visual C++ no es válida para Microsoft.')
+        }
+        if ($fileVersion.CompanyName -ne 'Microsoft Corporation' -or $fileVersion.ProductName -notmatch 'Visual C\+\+.*Redistributable.*\(x86\)' -or
+            -not $hasVersion -or $productVersion -lt [version]'14.51.36247.0') {
+            throw (L 'The signed file is not a supported x86 Visual C++ redistributable.' 'El archivo firmado no es un redistribuible Visual C++ x86 compatible.')
+        }
+
+        Write-Host (L '  Installing the Microsoft Visual C++ x86 runtime...' '  Instalando el runtime Microsoft Visual C++ x86...')
+        $process = Start-Process -FilePath $installer -ArgumentList '/install /quiet /norestart' -Wait -PassThru
+        if ($process.ExitCode -eq 3010) { $State.NeedsRestart = $true; return 'RestartRequired' }
+        if ($process.ExitCode -eq 1638) {
+            $runtimeKey = 'HKLM:\SOFTWARE\Microsoft\VisualStudio\14.0\VC\Runtimes\x86'
+            $runtime = Get-ItemProperty -LiteralPath $runtimeKey -ErrorAction SilentlyContinue
+            $installedVersion = [version]::new(0, 0)
+            $versionText = ([string]$runtime.Version -replace '^v', '').Trim()
+            if ($runtime.Installed -eq 1 -and [version]::TryParse($versionText, [ref]$installedVersion) -and
+                $installedVersion -ge [version]'14.51.36247.0') { return 'AlreadyInstalled' }
+            throw (L 'Visual C++ returned 1638, but the installed x86 runtime version could not be verified.' 'Visual C++ devolvió 1638, pero no se pudo verificar la versión instalada del runtime x86.')
+        }
+        if ($process.ExitCode -ne 0) {
+            throw ((L 'The Visual C++ installer returned code {0}.' 'El instalador de Visual C++ devolvió el código {0}.') -f $process.ExitCode)
+        }
+        return 'Installed'
+    } catch {
+        Write-Warn ((L 'Could not install the signed Visual C++ x86 runtime: {0}' 'No se pudo instalar el runtime Visual C++ x86 firmado: {0}') -f $_.Exception.Message)
+        return $null
+    } finally {
+        if ($stageCreated) { Remove-Item -LiteralPath $stageDir -Recurse -Force -ErrorAction SilentlyContinue }
+    }
+}
+
 function Install-KermaPackage($key, $p) {
     $marker = if ($p.Check) { Join-Path (Split-Path -Path $p.Check -Parent) ".kerma-version-$key" } else { '' }
     if ($p.Requires -and -not (Test-Path -LiteralPath $Packages[$p.Requires].Check)) {
@@ -454,10 +516,27 @@ function Install-KermaPackage($key, $p) {
         Write-Host ((L '  Installing {0} (winget {1})...' '  Instalando {0} (winget {1})...') -f $p.Name, $p.Id)
         Write-Note (L '  (winget shows its own download bar below; big programs can take several minutes)' '  (winget enseña abajo su barra de descarga; los programas grandes pueden tardar varios minutos)')
         $r = Invoke-WingetLive $key ($base + @('--scope', 'machine'))
+        $attemptArgs = $base + @('--scope', 'machine')
         $machineInstallSucceeded = ($r.ExitCode -eq 0 -and -not $r.TimedOut)
-        if ($r.ExitCode -ne 0 -and -not $r.TimedOut -and -not ($p.Check -and (Test-Path -LiteralPath $p.Check))) {
+        $isFocusrite = $p.Id -eq 'FocusriteAudioEngineeringLtd.FocusriteControl2'
+        $focusriteDependencyFailure = $isFocusrite -and $r.ExitCode -eq [Convert]::ToInt32('8A150110', 16)
+        if ($r.ExitCode -ne 0 -and -not $r.TimedOut -and -not $focusriteDependencyFailure -and -not ($p.Check -and (Test-Path -LiteralPath $p.Check))) {
             # algunos paquetes no tienen instalador para todo el equipo: probar el normal
             $r = Invoke-WingetLive $key $base
+            $attemptArgs = $base
+        }
+        if ($p.Id -eq 'FocusriteAudioEngineeringLtd.FocusriteControl2' -and -not $r.TimedOut -and
+            $r.ExitCode -eq [Convert]::ToInt32('8A150110', 16) -and
+            -not ($p.Check -and (Test-Path -LiteralPath $p.Check))) {
+            $runtimeResult = Install-FocusriteVCRedistX86
+            if ($runtimeResult -in @('Installed', 'AlreadyInstalled')) {
+                Write-Note (L '  Retrying Focusrite Control 2 after installing its Microsoft x86 dependency...' '  Reintentando Focusrite Control 2 tras instalar su dependencia Microsoft x86...')
+                $r = Invoke-WingetLive $key $attemptArgs
+                $machineInstallSucceeded = ($attemptArgs -contains '--scope' -and $r.ExitCode -eq 0 -and -not $r.TimedOut)
+            } elseif ($runtimeResult -eq 'RestartRequired') {
+                Write-Note (L '  The Visual C++ runtime needs a restart. Focusrite installation is deferred until after reboot.' '  El runtime Visual C++ requiere reiniciar. La instalación de Focusrite se aplaza hasta después del reinicio.')
+                return
+            }
         }
         $machineListed = $false
         if ($cleanEligible) {
