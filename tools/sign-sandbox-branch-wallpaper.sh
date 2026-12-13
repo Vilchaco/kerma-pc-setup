@@ -10,7 +10,9 @@ cert="${4:-}"
 [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "Version invalida: $version" >&2; exit 1; }
 url='https://raw.githubusercontent.com/Vilchaco/kerma-pc-setup/refs/heads/codex/sandbox-integrated-test/assets/wallpaper/base.jpg'
 work="$(mktemp -d)"; trap 'rm -rf "$work"' EXIT
-curl -fsSL "$url" -o "$work/base.jpg"
+# KERMA_HASH_URL (opcional): URL por commit para calcular el hash sin depender de la cache de la rama.
+hash_url="${KERMA_HASH_URL:-$url}"
+curl -fsSL "$hash_url" -o "$work/base.jpg"
 [[ "$(head -c3 "$work/base.jpg" | od -An -tx1 | tr -d ' \n')" == "ffd8ff" ]] || { echo "La plantilla no es un JPEG." >&2; exit 1; }
 hash="$(openssl dgst -sha256 -r "$work/base.jpg" | cut -d' ' -f1 | tr 'a-f' 'A-F')"
 printf '{"schema":2,"components":[{"type":"wallpaper-branch-template","version":"%s","assetUrl":"%s","sha256":"%s"}]}' "$version" "$url" "$hash" > "$work/approved.json"
