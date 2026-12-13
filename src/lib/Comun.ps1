@@ -365,7 +365,12 @@ function Test-Internet {
 
 function Get-PrimaryIPv4 {
     try {
-        $route = Get-NetRoute -DestinationPrefix '0.0.0.0/0' -ErrorAction Stop | Sort-Object -Property RouteMetric | Select-Object -First 1
+        # Solo adaptadores conectados: un cable desconectado conserva su IP fija y su ruta
+        $routes = @(Get-NetRoute -DestinationPrefix '0.0.0.0/0' -ErrorAction Stop)
+        $up = @(Get-NetAdapter -ErrorAction SilentlyContinue | Where-Object { $_.Status -eq 'Up' } | ForEach-Object { $_.ifIndex })
+        $active = @($routes | Where-Object { $up -contains $_.InterfaceIndex })
+        if ($active.Count) { $routes = $active }
+        $route = $routes | Sort-Object -Property { $_.RouteMetric + $_.InterfaceMetric } | Select-Object -First 1
         return [string](Get-NetIPAddress -InterfaceIndex $route.InterfaceIndex -AddressFamily IPv4 -ErrorAction Stop | Select-Object -First 1).IPAddress
     } catch { return '' }
 }
