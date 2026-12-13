@@ -274,7 +274,7 @@ function Update-StreamDeckLayout([object]$component) {
     $temp = Join-Path $streamDeckDir ('layout-' + [guid]::NewGuid() + '.tmp')
     try {
         [IO.File]::WriteAllBytes($temp, $bytes)
-        if (Test-Path -LiteralPath $file -PathType Leaf) { [IO.File]::Replace($temp, $file, $null) }
+        if (Test-Path -LiteralPath $file -PathType Leaf) { [IO.File]::Replace($temp, $file, [NullString]::Value) }
         else { [IO.File]::Move($temp, $file) }
     } finally {
         if (Test-Path -LiteralPath $temp) { Remove-Item -LiteralPath $temp -Force -ErrorAction SilentlyContinue }
