@@ -81,6 +81,12 @@ function Test-WallpaperFields([object]$item) {
         ($item.entry -is [string]) -and ($item.entry -ceq 'Kerma_PC_Setup/assets/wallpaper/base.jpg') -and
         (Test-ManifestText $item.entrySha256 '^[A-Fa-f0-9]{64}$'))
 }
+$script:wallpaperBranchUrl = 'https://raw.githubusercontent.com/Vilchaco/kerma-pc-setup/refs/heads/codex/sandbox-integrated-test/assets/wallpaper/base.jpg'
+function Test-WallpaperBranchFields([object]$item) {
+    return ((Test-ManifestText $item.version '^[0-9]+\.[0-9]+\.[0-9]+$') -and
+        (Test-ManifestText $item.sha256 '^[A-Fa-f0-9]{64}$') -and
+        ($item.assetUrl -is [string]) -and ($item.assetUrl -ceq $script:wallpaperBranchUrl))
+}
 function Update-StatusCollector([object]$approval) {
     $expectedUrl = 'https://github.com/Vilchaco/kerma-pc-setup/releases/download/v{0}/{1}' -f $approval.version, $approval.assetName
     $target = Join-Path $data 'Kerma-Status.ps1'
@@ -165,6 +171,62 @@ function Update-StatusCollector([object]$approval) {
         if (Test-Path -LiteralPath $stage) { Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction SilentlyContinue }
     }
 }
+function Publish-WallpaperFile([string]$extracted, [string]$version, [string]$entrySha) {
+    $stagedFile = Join-Path $stagedDir 'wallpaper-base.jpg'
+    $stagedBackup = Join-Path $stagedDir 'wallpaper-base.jpg.previous'
+    $extractedHash = (Get-FileHash -LiteralPath $extracted -Algorithm SHA256 -ErrorAction Stop).Hash
+    if ($extractedHash -ne $entrySha) { Stop-Update 'Wallpaper template SHA-256 does not match the signed approval.' }
+    $bytes = [IO.File]::ReadAllBytes($extracted)
+    if ($bytes.Length -lt 3 -or $bytes[0] -ne 0xFF -or $bytes[1] -ne 0xD8 -or $bytes[2] -ne 0xFF) { Stop-Update 'Wallpaper template is not a JPEG file.' }
+    Add-Type -AssemblyName System.Drawing
+    $image = [System.Drawing.Image]::FromFile($extracted)
+    try {
+        if ($image.Width -ne 1920 -or $image.Height -ne 1080) { Stop-Update 'Wallpaper template dimensions must be 1920x1080.' }
+    } finally { $image.Dispose() }
+
+    if (Test-Path -LiteralPath $stagedBackup) { Remove-Item -LiteralPath $stagedBackup -Force }
+    $hadPrevious = Test-Path -LiteralPath $stagedFile -PathType Leaf
+    if ($hadPrevious) { [IO.File]::Replace($extracted, $stagedFile, $stagedBackup) }
+    else { [IO.File]::Move($extracted, $stagedFile) }
+    try {
+        Save-WallpaperState $version $entrySha
+    } catch {
+        if ($hadPrevious) {
+            $rollbackBackup = Join-Path $stagedDir ('rollback-' + [guid]::NewGuid() + '.tmp')
+            try { [IO.File]::Replace($stagedBackup, $stagedFile, $rollbackBackup) }
+            finally { if (Test-Path -LiteralPath $rollbackBackup) { Remove-Item -LiteralPath $rollbackBackup -Force -ErrorAction SilentlyContinue } }
+        } else {
+            Remove-Item -LiteralPath $stagedFile -Force -ErrorAction SilentlyContinue
+        }
+        throw
+    }
+    Write-UpdateLog ('Staged wallpaper-template {0}' -f $version)
+}
+function Update-WallpaperBranchTemplate([object]$component) {
+    $version = [string]$component.version
+    $entrySha = ([string]$component.sha256).ToUpperInvariant()
+    $stateFile = Join-Path $base 'installed-wallpaper.json'
+    $stagedFile = Join-Path $stagedDir 'wallpaper-base.jpg'
+    if (-not (Test-Path -LiteralPath $stagedDir)) { New-Item -ItemType Directory -Path $stagedDir -Force | Out-Null }
+    Assert-SecurePath $stagedDir $true
+    if (Test-Path -LiteralPath $stateFile -PathType Leaf) {
+        try { $wallState = Get-Content -LiteralPath $stateFile -Raw | ConvertFrom-Json } catch { Stop-Update 'Installed wallpaper state is invalid.' }
+        if ($wallState.component -ne 'wallpaper-template' -or $wallState.sha256 -notmatch '^[A-Fa-f0-9]{64}$') { Stop-Update 'Installed wallpaper state has unsupported fields.' }
+        if (([string]$wallState.sha256).ToUpperInvariant() -eq $entrySha -and (Test-Path -LiteralPath $stagedFile -PathType Leaf) -and
+            ((Get-FileHash -LiteralPath $stagedFile -Algorithm SHA256 -ErrorAction Stop).Hash -eq $entrySha)) { return }
+    }
+    $stage = Join-Path $base ('stage-' + [guid]::NewGuid())
+    New-Item -ItemType Directory -Path $stage -Force | Out-Null
+    try {
+        $extracted = Join-Path $stage 'wallpaper-base.jpg'
+        Invoke-WebRequest -Uri ([string]$component.assetUrl) -OutFile $extracted -UseBasicParsing -TimeoutSec 120 -ErrorAction Stop
+        $size = (Get-Item -LiteralPath $extracted -ErrorAction Stop).Length
+        if ($size -le 0 -or $size -gt 26214400) { Stop-Update 'Wallpaper template size is outside the allowed range.' }
+        Publish-WallpaperFile $extracted $version $entrySha
+    } finally {
+        if (Test-Path -LiteralPath $stage) { Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction SilentlyContinue }
+    }
+}
 function Update-WallpaperTemplate([object]$component) {
     $version = [string]$component.version
     $expectedUrl = 'https://github.com/Vilchaco/kerma-pc-setup/releases/download/v{0}/{1}' -f $version, $component.assetName
@@ -205,33 +267,7 @@ function Update-WallpaperTemplate([object]$component) {
             } finally { $stream.Dispose() }
         } finally { $archive.Dispose() }
 
-        $extractedHash = (Get-FileHash -LiteralPath $extracted -Algorithm SHA256 -ErrorAction Stop).Hash
-        if ($extractedHash -ne $entrySha) { Stop-Update 'Wallpaper template SHA-256 does not match the signed approval.' }
-        $bytes = [IO.File]::ReadAllBytes($extracted)
-        if ($bytes.Length -lt 3 -or $bytes[0] -ne 0xFF -or $bytes[1] -ne 0xD8 -or $bytes[2] -ne 0xFF) { Stop-Update 'Wallpaper template is not a JPEG file.' }
-        Add-Type -AssemblyName System.Drawing
-        $image = [System.Drawing.Image]::FromFile($extracted)
-        try {
-            if ($image.Width -ne 1920 -or $image.Height -ne 1080) { Stop-Update 'Wallpaper template dimensions must be 1920x1080.' }
-        } finally { $image.Dispose() }
-
-        if (Test-Path -LiteralPath $stagedBackup) { Remove-Item -LiteralPath $stagedBackup -Force }
-        $hadPrevious = Test-Path -LiteralPath $stagedFile -PathType Leaf
-        if ($hadPrevious) { [IO.File]::Replace($extracted, $stagedFile, $stagedBackup) }
-        else { [IO.File]::Move($extracted, $stagedFile) }
-        try {
-            Save-WallpaperState $version $entrySha
-        } catch {
-            if ($hadPrevious) {
-                $rollbackBackup = Join-Path $stagedDir ('rollback-' + [guid]::NewGuid() + '.tmp')
-                try { [IO.File]::Replace($stagedBackup, $stagedFile, $rollbackBackup) }
-                finally { if (Test-Path -LiteralPath $rollbackBackup) { Remove-Item -LiteralPath $rollbackBackup -Force -ErrorAction SilentlyContinue } }
-            } else {
-                Remove-Item -LiteralPath $stagedFile -Force -ErrorAction SilentlyContinue
-            }
-            throw
-        }
-        Write-UpdateLog ('Staged wallpaper-template {0}' -f $version)
+        Publish-WallpaperFile $extracted $version $entrySha
     } finally {
         if (Test-Path -LiteralPath $stage) { Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction SilentlyContinue }
     }
@@ -296,11 +332,13 @@ try {
         $types = @()
         foreach ($component in $components) {
             $type = [string]$component.type
-            if ($type -cne 'status-collector' -and $type -cne 'wallpaper-template') { Stop-Update 'Approval manifest contains an unsupported component type.' }
+            if ($type -cne 'status-collector' -and $type -cne 'wallpaper-template' -and $type -cne 'wallpaper-branch-template') { Stop-Update 'Approval manifest contains an unsupported component type.' }
             if ($types -contains $type) { Stop-Update 'Approval manifest contains duplicate component types.' }
             $types += $type
             if ($type -ceq 'status-collector') {
                 if (-not (Test-CollectorFields $component) -or -not (Test-ReleaseUrl $component)) { Stop-Update 'Approval manifest has unsupported fields.' }
+            } elseif ($type -ceq 'wallpaper-branch-template') {
+                if (-not (Test-WallpaperBranchFields $component)) { Stop-Update 'Approval manifest has unsupported fields.' }
             } else {
                 if (-not (Test-WallpaperFields $component) -or -not (Test-ReleaseUrl $component)) { Stop-Update 'Approval manifest has unsupported fields.' }
             }
@@ -313,6 +351,7 @@ try {
             $type = [string]$component.type
             try {
                 if ($type -ceq 'status-collector') { Update-StatusCollector $component }
+                elseif ($type -ceq 'wallpaper-branch-template') { Update-WallpaperBranchTemplate $component }
                 else { Update-WallpaperTemplate $component }
             } catch {
                 $componentFailed = $true

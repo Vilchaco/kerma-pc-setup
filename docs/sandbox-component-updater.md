@@ -48,3 +48,15 @@ Revisa updates/sandbox/approved.json y approved.sig y publícalos en `codex/sand
 El verificador rechaza cualquier firma, huella, URL, identidad, versión o hash que no coincida. Extrae una sola ruta fija del ZIP, valida la sintaxis y ejecuta el modo -Print -NoSend antes de sustituir el archivo. El cambio es atómico y guarda una copia anterior. La versión aplicada se registra después del reemplazo, de modo que la siguiente revisión puede terminar una actualización interrumpida.
 
 La clave privada debe mantenerse fuera del repositorio y de las PCs Sandbox. Para rotarla, enrola un certificado público nuevo en la PC y cambia la firma central bajo revisión administrativa.
+
+## Plantilla de fondo desde la rama de pruebas (sin release)
+
+El componente `wallpaper-branch-template` lee `assets/wallpaper/base.jpg` directamente de la rama `codex/sandbox-integrated-test` (URL fija en raw.githubusercontent.com). No necesita release ni tag: la firma cubre el SHA-256 exacto del archivo y el actualizador rechaza cualquier imagen distinta, además de comprobar que sea un JPEG de 1920x1080 y de máximo 25 MB.
+
+Para firmar desde el Mac (con la misma clave de siempre):
+
+~~~bash
+bash tools/sign-sandbox-branch-wallpaper.sh 5.24.4 /tmp/kerma-pilot-approval
+~~~
+
+Después copia `approved.json` y `approved.sig` a `updates/sandbox/` y publícalos en la rama de pruebas. Cambiar la imagen en la rama sin volver a firmar no tiene efecto: el hash firmado ya no coincide.
