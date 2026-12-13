@@ -213,6 +213,10 @@ function Publish-WallpaperFile([string]$extracted, [string]$version, [string]$en
         throw
     }
     Write-UpdateLog ('Staged wallpaper-template {0}' -f $version)
+    # Avisa al aplicador de usuario para que no espere a su propio horario. Si nadie ha iniciado sesion,
+    # no pasa nada: la tarea se ejecuta en el siguiente inicio de sesion.
+    try { Start-ScheduledTask -TaskName 'Kerma - Sandbox Wallpaper' -ErrorAction Stop }
+    catch { Write-UpdateLog ('Wallpaper task was not started: ' + $_.Exception.Message) }
 }
 function Update-WallpaperBranchTemplate([object]$component) {
     $version = [string]$component.version

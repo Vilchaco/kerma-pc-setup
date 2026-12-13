@@ -142,7 +142,7 @@ function Install-SandboxComponentUpdater($pc, [string]$dataDir) {
         }
         $task = Get-ScheduledTask -TaskPath '\' -TaskName 'Kerma - Sandbox Component Update' -ErrorAction SilentlyContinue
         if ($task) {
-            Write-Ok (L 'Sandbox approved component updater is scheduled hourly.' 'Actualizador de componentes aprobados de Sandbox programado cada hora.')
+            Write-Ok (L 'Sandbox approved component updater is scheduled every 10 minutes.' 'Actualizador de componentes aprobados de Sandbox programado cada 10 minutos.')
         } else {
             Write-Note (L '  Approval key is enrolled, but its scheduled task is missing. Re-run the enrollment script as Administrator.' '  La clave de aprobación está enrolada, pero falta la tarea. Vuelve a ejecutar el script de enrolamiento como administrador.')
         }

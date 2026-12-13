@@ -1,6 +1,6 @@
 # Actualizador por componentes de Sandbox
 
-El piloto se limita a SBX01 (KG-TBL-SBX-01) y al componente Kerma-Status.ps1. Revisa una aprobación cada hora y al iniciar Windows. Solo sustituye el recolector del panel; no corre las fases de Setup ni ejecuta instaladores de programas o drivers. La versión completa publicada en GitHub no se aprueba automáticamente para el piloto.
+El piloto se limita a SBX01 (KG-TBL-SBX-01) y al componente Kerma-Status.ps1. Revisa una aprobación cada 10 minutos y al iniciar Windows. Cuando deja una plantilla de fondo nueva, avisa a la tarea del fondo para aplicarla al momento (si nadie ha iniciado sesión, se aplica en el siguiente inicio de sesión). Solo sustituye el recolector del panel; no corre las fases de Setup ni ejecuta instaladores de programas o drivers. La versión completa publicada en GitHub no se aprueba automáticamente para el piloto.
 
 ## Crear y enrolar la clave una sola vez
 

@@ -79,7 +79,7 @@ if (-not (Test-Path -LiteralPath $updater -PathType Leaf)) { throw 'Setup has no
 $taskName = 'Kerma - Sandbox Component Update'
 $triggers = @(
     (New-ScheduledTaskTrigger -AtStartup),
-    (New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(1) -RepetitionInterval (New-TimeSpan -Hours 1))
+    (New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(1) -RepetitionInterval (New-TimeSpan -Minutes 10))
 )
 $actionArgs = '-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "{0}"' -f $updater
 $action = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument $actionArgs
@@ -104,4 +104,4 @@ if (Test-Path -LiteralPath $wallpaperScript -PathType Leaf) {
     Write-Host 'Sandbox wallpaper task scheduled at logon and hourly (user context).'
 } else { Write-Host 'Wallpaper script not installed yet; run Setup to enable the wallpaper task.' }
 Write-Host ('Approval public key enrolled. Thumbprint: {0}' -f $thumbprint)
-Write-Host 'Approved component checks are scheduled hourly.'
+Write-Host 'Approved component checks are scheduled every 10 minutes.'
