@@ -1,6 +1,7 @@
 [CmdletBinding()]
 param(
-    [Parameter(Mandatory = $true)][string]$PublicCertificatePath
+    [Parameter(Mandatory = $true)][string]$PublicCertificatePath,
+    [string[]]$ReactivateTasks = @()
 )
 $ErrorActionPreference = 'Stop'
 $isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
@@ -30,83 +31,63 @@ foreach ($rule in $parentAcl.Access) {
     }
 }
 
-$base = Join-Path $data 'component-updater'
-if (Test-Path -LiteralPath $base) {
-    $existing = Get-Item -LiteralPath $base -Force
-    if ($existing.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'The updater folder is a reparse point.' }
-    $existingAcl = Get-Acl -LiteralPath $base -ErrorAction Stop
-    $existingOwner = (New-Object Security.Principal.NTAccount($existingAcl.Owner)).Translate([Security.Principal.SecurityIdentifier]).Value
-    if ($trustedSids -notcontains $existingOwner) { throw 'The updater folder owner is not an administrator or SYSTEM.' }
-    foreach ($name in @('approval.cer', 'trust.json', 'SandboxComponentUpdater.ps1', 'Register-SandboxComponentUpdater.ps1')) {
-        $existingFile = Join-Path $base $name
-        if (Test-Path -LiteralPath $existingFile) {
-            $existingItem = Get-Item -LiteralPath $existingFile -Force
-            if ($existingItem.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw ('Updater trust file is a reparse point: ' + $name) }
+function Assert-TrustedEnrollmentPath([string]$path, [bool]$directory) {
+    $item = Get-Item -LiteralPath $path -Force
+    if (($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $directory -ne [bool]$item.PSIsContainer) {
+        throw ('Invalid enrollment path: ' + $path)
+    }
+    $acl = Get-Acl -LiteralPath $path
+    $sidType = [Security.Principal.SecurityIdentifier]
+    if ($trustedSids -notcontains $acl.GetOwner($sidType).Value) { throw ('Untrusted owner on: ' + $path) }
+    foreach ($rule in $acl.GetAccessRules($true, $true, $sidType)) {
+        if ($rule.AccessControlType -eq [Security.AccessControl.AccessControlType]::Allow -and
+            -not ($rule.PropagationFlags -band [Security.AccessControl.PropagationFlags]::InheritOnly) -and
+            $trustedSids -notcontains $rule.IdentityReference.Value -and
+            ($rule.FileSystemRights -band $writeRights)) {
+            throw ('Untrusted write access on: ' + $path)
         }
     }
-} else {
-    New-Item -ItemType Directory -Path $base -ErrorAction Stop | Out-Null
 }
-$security = New-Object Security.AccessControl.DirectorySecurity
-$security.SetAccessRuleProtection($true, $false)
-$administrators = New-Object Security.Principal.SecurityIdentifier('S-1-5-32-544')
-$system = New-Object Security.Principal.SecurityIdentifier('S-1-5-18')
-$security.SetOwner($administrators)
-foreach ($sid in @($system, $administrators)) {
-    $security.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule($sid, 'FullControl', 'ContainerInherit,ObjectInherit', 'None', 'Allow')))
-}
-Set-Acl -LiteralPath $base -AclObject $security -ErrorAction Stop
+$base = Join-Path $data 'component-updater'
+$updater = Join-Path $base 'SandboxComponentUpdater.ps1'
+Assert-TrustedEnrollmentPath $base $true
+Assert-TrustedEnrollmentPath $updater $false
 
+$approvalPath = Join-Path $base 'approval.cer'
+$trustPath = Join-Path $base 'trust.json'
+foreach ($path in @($approvalPath, $trustPath)) {
+    if (Test-Path -LiteralPath $path) { Assert-TrustedEnrollmentPath $path $false }
+}
 if (-not (Test-Path -LiteralPath $PublicCertificatePath -PathType Leaf)) { throw 'Public certificate file was not found.' }
 $cert = New-Object Security.Cryptography.X509Certificates.X509Certificate2((Resolve-Path -LiteralPath $PublicCertificatePath).Path)
 try {
+    if ($cert.HasPrivateKey) { throw 'Only the public certificate can be enrolled.' }
     $rsa = [Security.Cryptography.X509Certificates.RSACertificateExtensions]::GetRSAPublicKey($cert)
     if (-not $rsa) { throw 'Certificate has no RSA public key.' }
-    if ($cert.HasPrivateKey) { throw 'Only the public certificate can be enrolled.' }
-    if ($rsa.KeySize -lt 2048) { throw 'Approval certificate RSA key must be at least 2048 bits.' }
-    $rsa.Dispose()
-    Copy-Item -LiteralPath $PublicCertificatePath -Destination (Join-Path $base 'approval.cer') -Force
+    try { if ($rsa.KeySize -lt 2048) { throw 'Approval certificate RSA key must be at least 2048 bits.' } }
+    finally { $rsa.Dispose() }
+    $certificateBytes = $cert.RawData
     $thumbprint = $cert.Thumbprint
-    $trust = [ordered]@{
-        approvalUri = 'https://raw.githubusercontent.com/Vilchaco/kerma-pc-setup/refs/heads/codex/sandbox-integrated-test/updates/sandbox/approved.json'
-        certificateThumbprint = $thumbprint
-    }
-    $trust | ConvertTo-Json -Compress | Set-Content -LiteralPath (Join-Path $base 'trust.json') -Encoding ASCII
 } finally { $cert.Dispose() }
+$trust = [ordered]@{
+    approvalUri = 'https://raw.githubusercontent.com/Vilchaco/kerma-pc-setup/refs/heads/codex/sandbox-integrated-test/updates/sandbox/approved.json'
+    certificateThumbprint = $thumbprint
+}
+# Setup passes the already-enrolled certificate. Check it agrees with the old
+# trust record before replacing any task definition or data.
+if ((Resolve-Path -LiteralPath $PublicCertificatePath).Path -ieq $approvalPath -and (Test-Path -LiteralPath $trustPath)) {
+    $current = Get-Content -LiteralPath $trustPath -Raw | ConvertFrom-Json
+    if ($current.certificateThumbprint -ne $thumbprint) { throw 'The installed certificate does not match the enrolled thumbprint.' }
+}
 
-$updater = Join-Path $base 'SandboxComponentUpdater.ps1'
-if (-not (Test-Path -LiteralPath $updater -PathType Leaf)) { throw 'Setup has not installed the component updater script.' }
-$taskName = 'Kerma - Sandbox Component Update'
-$triggers = @(
-    (New-ScheduledTaskTrigger -AtStartup),
-    (New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(1) -RepetitionInterval (New-TimeSpan -Minutes 10))
-)
-$actionArgs = '-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "{0}"' -f $updater
-$action = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument $actionArgs
-$principal = New-ScheduledTaskPrincipal -UserId 'SYSTEM' -LogonType ServiceAccount -RunLevel Highest
-$settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -MultipleInstances IgnoreNew -ExecutionTimeLimit (New-TimeSpan -Minutes 15)
-Register-ScheduledTask -TaskName $taskName -Action $action -Trigger $triggers -Principal $principal -Settings $settings -Force -ErrorAction Stop | Out-Null
-# Fondo de pantalla: tarea en contexto de usuario (lee la plantilla que deja el updater SYSTEM).
 $operatorName = 'kg-tbl-sbx-01'
 $operatorSid = (Get-LocalUser -Name $operatorName -ErrorAction Stop).SID.Value
 $operatorAccount = '{0}\{1}' -f $computer.Name, $operatorName
 $systemDirectory = [Environment]::SystemDirectory
 $windowsPowerShell = Join-Path $systemDirectory 'WindowsPowerShell\v1.0\powershell.exe'
 $conhost = Join-Path $systemDirectory 'conhost.exe'
-function Assert-UserTaskPath([string]$path) {
-    $item = Get-Item -LiteralPath $path -Force
-    if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw ('User task path is a reparse point: ' + $path) }
-    $acl = Get-Acl -LiteralPath $path
-    $owner = (New-Object Security.Principal.NTAccount($acl.Owner)).Translate([Security.Principal.SecurityIdentifier]).Value
-    if ($trustedSids -notcontains $owner) { throw ('Untrusted owner on user task path: ' + $path) }
-    foreach ($rule in $acl.Access) {
-        if ($rule.AccessControlType -ne [Security.AccessControl.AccessControlType]::Allow) { continue }
-        $sid = $rule.IdentityReference.Translate([Security.Principal.SecurityIdentifier]).Value
-        if ($trustedSids -notcontains $sid -and ([Security.AccessControl.FileSystemRights]$rule.FileSystemRights -band $writeRights)) {
-            throw ('Untrusted write access on user task path: ' + $path)
-        }
-    }
-}
+$administrators = New-Object Security.Principal.SecurityIdentifier('S-1-5-32-544')
+$system = New-Object Security.Principal.SecurityIdentifier('S-1-5-18')
 # The operator can write an acknowledgement to this fixed file only. The
 # parent stays admin-owned, so the task cannot redirect the SYSTEM reader.
 function Initialize-ApplyReceipt([string]$directory) {
@@ -127,42 +108,135 @@ function Initialize-ApplyReceipt([string]$directory) {
     $acl.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule($operator, 'Read,Write,Synchronize', 'Allow')))
     Set-Acl -LiteralPath $receipt -AclObject $acl
 }
-$wallpaperDir = Join-Path $data 'wallpaper'
-$wallpaperScript = Join-Path $wallpaperDir 'Apply-SandboxWallpaper.ps1'
-if (Test-Path -LiteralPath $wallpaperScript -PathType Leaf) {
-    Assert-UserTaskPath $wallpaperDir
-    Assert-UserTaskPath $wallpaperScript
-    Initialize-ApplyReceipt $wallpaperDir
-    $userTriggers = @(
-        (New-ScheduledTaskTrigger -AtLogOn -User $operatorAccount),
-        (New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(1) -RepetitionInterval (New-TimeSpan -Hours 1))
-    )
-    # conhost --headless evita que parpadee una ventana de consola en la sesion del usuario
-    $userArgs = '--headless "{0}" -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "{1}" -OperatorSid "{2}"' -f $windowsPowerShell, $wallpaperScript, $operatorSid
-    $userAction = New-ScheduledTaskAction -Execute $conhost -Argument $userArgs
-    $userPrincipal = New-ScheduledTaskPrincipal -UserId $operatorAccount -LogonType Interactive -RunLevel Limited
-    $userSettings = New-ScheduledTaskSettingsSet -StartWhenAvailable -MultipleInstances IgnoreNew -ExecutionTimeLimit (New-TimeSpan -Minutes 10)
-    Register-ScheduledTask -TaskName 'Kerma - Sandbox Wallpaper' -Action $userAction -Trigger $userTriggers -Principal $userPrincipal -Settings $userSettings -Force -ErrorAction Stop | Out-Null
-    Write-Host 'Sandbox wallpaper task scheduled at logon and hourly (user context).'
-} else { Write-Host 'Wallpaper script not installed yet; run Setup to enable the wallpaper task.' }
-# Stream Deck: tarea en contexto de usuario que aplica los cambios de posicion de botones del perfil Sandbox.
-$streamDeckScript = Join-Path (Join-Path $data 'streamdeck') 'Apply-SandboxStreamDeck.ps1'
-if (Test-Path -LiteralPath $streamDeckScript -PathType Leaf) {
-    Assert-UserTaskPath (Split-Path -Parent $streamDeckScript)
-    Assert-UserTaskPath $streamDeckScript
-    Initialize-ApplyReceipt (Split-Path -Parent $streamDeckScript)
-    $sdTriggers = @(
-        (New-ScheduledTaskTrigger -AtLogOn -User $operatorAccount),
-        (New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(2) -RepetitionInterval (New-TimeSpan -Hours 1))
-    )
-    $sdArgs = '--headless "{0}" -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "{1}" -OperatorSid "{2}"' -f $windowsPowerShell, $streamDeckScript, $operatorSid
-    $sdAction = New-ScheduledTaskAction -Execute $conhost -Argument $sdArgs
-    # Highest: Stream Deck arranca elevado (tarea de arranque) y un proceso Limited no puede cerrarlo.
-    # Solo ejecuta un script de ProgramData (escribible solo por SYSTEM/Admins) y un layout firmado.
-    $sdPrincipal = New-ScheduledTaskPrincipal -UserId $operatorAccount -LogonType Interactive -RunLevel Highest
-    $sdSettings = New-ScheduledTaskSettingsSet -StartWhenAvailable -MultipleInstances IgnoreNew -ExecutionTimeLimit (New-TimeSpan -Minutes 10)
-    Register-ScheduledTask -TaskName 'Kerma - Sandbox Stream Deck' -Action $sdAction -Trigger $sdTriggers -Principal $sdPrincipal -Settings $sdSettings -Force -ErrorAction Stop | Out-Null
-    Write-Host 'Sandbox Stream Deck task scheduled at logon and hourly (user context).'
-} else { Write-Host 'Stream Deck script not installed yet; run Setup or copy it to enable the Stream Deck task.' }
+function Get-EnrollmentTaskPlan {
+    $taskPlan = @()
+    foreach ($config in @(
+        @{ Name = 'Kerma - Sandbox Wallpaper'; Folder = 'wallpaper'; Script = 'Apply-SandboxWallpaper.ps1'; Level = 'Limited' },
+        @{ Name = 'Kerma - Sandbox Stream Deck'; Folder = 'streamdeck'; Script = 'Apply-SandboxStreamDeck.ps1'; Level = 'Highest' }
+    )) {
+        $directory = Join-Path $data $config.Folder
+        $apply = Join-Path $directory $config.Script
+        if (-not (Test-Path -LiteralPath $apply -PathType Leaf)) {
+            if (Get-ScheduledTask -TaskPath '\' -TaskName $config.Name -ErrorAction SilentlyContinue) {
+                throw ('Cannot migrate an existing task whose script is missing: ' + $config.Name)
+            }
+            continue
+        }
+        Assert-TrustedEnrollmentPath $directory $true
+        Assert-TrustedEnrollmentPath $apply $false
+        $arguments = '--headless "{0}" -NoProfile -NonInteractive -ExecutionPolicy Bypass -WindowStyle Hidden -File "{1}" -OperatorSid "{2}"' -f $windowsPowerShell, $apply, $operatorSid
+        $taskPlan += @{
+            TaskName = $config.Name
+            Action = (New-ScheduledTaskAction -Execute $conhost -Argument $arguments)
+            Trigger = @(
+                (New-ScheduledTaskTrigger -AtLogOn -User $operatorAccount),
+                (New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(2) -RepetitionInterval (New-TimeSpan -Hours 1))
+            )
+            Principal = (New-ScheduledTaskPrincipal -UserId $operatorAccount -LogonType Interactive -RunLevel $config.Level)
+            Settings = (New-ScheduledTaskSettingsSet -Disable -StartWhenAvailable -MultipleInstances IgnoreNew -ExecutionTimeLimit (New-TimeSpan -Minutes 10))
+        }
+    }
+    $arguments = '-NoProfile -NonInteractive -ExecutionPolicy Bypass -WindowStyle Hidden -File "{0}"' -f $updater
+    $taskPlan += @{
+        TaskName = 'Kerma - Sandbox Component Update'
+        Action = (New-ScheduledTaskAction -Execute $windowsPowerShell -Argument $arguments)
+        Trigger = @(
+            (New-ScheduledTaskTrigger -AtStartup),
+            (New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(1) -RepetitionInterval (New-TimeSpan -Minutes 10))
+        )
+        Principal = (New-ScheduledTaskPrincipal -UserId 'SYSTEM' -LogonType ServiceAccount -RunLevel Highest)
+        Settings = (New-ScheduledTaskSettingsSet -Disable -StartWhenAvailable -MultipleInstances IgnoreNew -ExecutionTimeLimit (New-TimeSpan -Minutes 15))
+    }
+    return $taskPlan
+}
+function Invoke-EnrollmentTransaction($taskPlan, [string[]]$receiptDirectories) {
+    $previous = @{}
+    foreach ($definition in $taskPlan) {
+        $name = $definition.TaskName
+        $task = Get-ScheduledTask -TaskPath '\' -TaskName $name -ErrorAction SilentlyContinue
+        if ($task.State -in @('Running', 'Queued')) { throw ('Wait for the task to finish before enrollment: ' + $name) }
+        if ($task) {
+            $previous[$name] = Export-ScheduledTask -TaskPath '\' -TaskName $name -ErrorAction Stop
+        }
+    }
+
+    $receiptPaths = @($receiptDirectories | ForEach-Object { Join-Path $_ 'apply-result.json' })
+    $previousFiles = @{}
+    foreach ($path in @($approvalPath, $trustPath) + $receiptPaths) {
+        if (-not (Test-Path -LiteralPath $path)) { continue }
+        $item = Get-Item -LiteralPath $path -Force
+        if ($item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $item.Length -gt 65536) {
+            throw ('Invalid enrollment file: ' + $path)
+        }
+        $previousFiles[$path] = @{ Bytes = [IO.File]::ReadAllBytes($path); Acl = (Get-Acl -LiteralPath $path) }
+    }
+
+    $mutatedTasks = @()
+    $mutatedFiles = @()
+    try {
+        foreach ($definition in $taskPlan) {
+            $name = $definition.TaskName
+            if ((Get-ScheduledTask -TaskPath '\' -TaskName $name -ErrorAction SilentlyContinue).State -in @('Running', 'Queued')) {
+                throw ('Task started during preflight; retry when idle: ' + $name)
+            }
+            $mutatedTasks += $name
+            Register-ScheduledTask @definition -TaskPath '\' -Force -ErrorAction Stop | Out-Null
+        }
+        foreach ($directory in $receiptDirectories) {
+            $mutatedFiles += Join-Path $directory 'apply-result.json'
+            Initialize-ApplyReceipt $directory
+        }
+        $mutatedFiles += $approvalPath
+        [IO.File]::WriteAllBytes($approvalPath, $certificateBytes)
+        $mutatedFiles += $trustPath
+        $trust | ConvertTo-Json -Compress | Set-Content -LiteralPath $trustPath -Encoding ASCII
+
+        foreach ($name in $mutatedTasks) {
+            # Keep deliberately disabled tasks disabled during a migration.
+            if ($ReactivateTasks -notcontains $name -and $previous.ContainsKey($name) -and
+                ([xml]$previous[$name]).Task.Settings.Enabled -eq 'false') { continue }
+            Enable-ScheduledTask -TaskPath '\' -TaskName $name -ErrorAction Stop | Out-Null
+        }
+    } catch {
+        $original = $_
+        $rollbackErrors = @()
+        foreach ($name in $mutatedTasks) {
+            try {
+                if (Get-ScheduledTask -TaskPath '\' -TaskName $name -ErrorAction SilentlyContinue) {
+                    Disable-ScheduledTask -TaskPath '\' -TaskName $name -ErrorAction Stop | Out-Null
+                }
+            } catch { $rollbackErrors += $_.Exception.Message }
+        }
+        foreach ($path in $mutatedFiles) {
+            try {
+                if ($previousFiles.ContainsKey($path)) {
+                    [IO.File]::WriteAllBytes($path, $previousFiles[$path].Bytes)
+                    Set-Acl -LiteralPath $path -AclObject $previousFiles[$path].Acl
+                } elseif (Test-Path -LiteralPath $path) {
+                    Remove-Item -LiteralPath $path -Force
+                }
+            } catch { $rollbackErrors += $_.Exception.Message }
+        }
+        foreach ($name in $mutatedTasks) {
+            try {
+                if ($previous.ContainsKey($name)) {
+                    Register-ScheduledTask -TaskPath '\' -TaskName $name -Xml $previous[$name] -Force -ErrorAction Stop | Out-Null
+                } elseif (Get-ScheduledTask -TaskPath '\' -TaskName $name -ErrorAction SilentlyContinue) {
+                    Unregister-ScheduledTask -TaskPath '\' -TaskName $name -Confirm:$false -ErrorAction Stop
+                }
+            } catch { $rollbackErrors += $_.Exception.Message }
+        }
+        if ($rollbackErrors.Count) {
+            throw ('Enrollment failed: {0}. Rollback incomplete: {1}' -f $original.Exception.Message, ($rollbackErrors -join ' | '))
+        }
+        throw ('Enrollment failed and previous setup was restored: ' + $original.Exception.Message)
+    }
+}
+
+$taskPlan = @(Get-EnrollmentTaskPlan)
+$receipts = @()
+if ($taskPlan.TaskName -contains 'Kerma - Sandbox Wallpaper') { $receipts += Join-Path $data 'wallpaper' }
+if ($taskPlan.TaskName -contains 'Kerma - Sandbox Stream Deck') { $receipts += Join-Path $data 'streamdeck' }
+Invoke-EnrollmentTransaction $taskPlan $receipts
 Write-Host ('Approval public key enrolled. Thumbprint: {0}' -f $thumbprint)
 Write-Host 'Approved component checks are scheduled every 10 minutes.'

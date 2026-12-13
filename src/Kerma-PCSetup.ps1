@@ -52,7 +52,7 @@ param(
 $ErrorActionPreference = 'Stop'
 $ScriptVersion = '5.24.4'
 $Root = $PSScriptRoot           # las secciones cargadas con dot-source tienen otro $PSScriptRoot
-$State = @{ UserRenamed = $false; HostRenamed = $false; RenameWanted = $false; NeedsRestart = $false; Changes = @() }
+$State = @{ UserRenamed = $false; HostRenamed = $false; RenameWanted = $false; NeedsRestart = $false; Changes = @(); Failures = @(); Phase = ''; Step = ''; SummaryShown = $false }
 $Secrets = @{ RustDesk = $RustDeskPassword; PanelPin = $PanelPin; RemoteKey = $RemoteKey }
 $Secrets.ScarlettInvitation = $env:KERMA_MCR_SCARLETT_INVITATION
 $Auto = [bool]$Unattended -or $Mode -eq 'Auto'
@@ -98,9 +98,15 @@ if (-not $isAdmin) {
         else { $argList += "-$($kv.Key)"; $argList += "`"$($kv.Value)`"" }
     }
     Write-Host (L 'Requesting administrator rights...' 'Pidiendo permisos de administrador...')
-    try { Start-Process -FilePath 'powershell.exe' -Verb RunAs -ArgumentList ($argList -join ' ') }
-    catch { Write-Host (L 'Administrator rights were refused - nothing was changed.' 'Se rechazaron los permisos de administrador: no se cambió nada.'); Start-Sleep 3 }
-    exit
+    try {
+        $elevatedSetup = Start-Process -FilePath 'powershell.exe' -Verb RunAs -ArgumentList ($argList -join ' ') -PassThru
+        $elevatedSetup.WaitForExit()
+        exit $elevatedSetup.ExitCode
+    } catch {
+        Write-Host (L 'Administrator rights were refused - nothing was changed.' 'Se rechazaron los permisos de administrador: no se cambió nada.')
+        Start-Sleep 3
+        exit 1
+    }
 }
 
 Remove-Item Env:KERMA_MCR_SCARLETT_INVITATION -ErrorAction SilentlyContinue
@@ -121,12 +127,15 @@ function Read-ScarlettInstallChoice {
 
 # Ejecuta una seccion aislada: si falla, lo avisa y sigue con la siguiente
 function Invoke-Step([string]$fn, $pc) {
+    $previousStep = $State.Step
+    $State.Step = $fn -replace '^Invoke-', ''
     try { & $fn $pc }
     catch {
         Write-Host ''
         Write-Fail ((L 'Section stopped by an error: {0}' 'La sección se paró por un error: {0}') -f $_.Exception.Message)
         Write-Note ((L '  ({0}, line {1}). Continuing with the next section.' '  ({0}, línea {1}). Se sigue con la siguiente sección.') -f $fn, $_.InvocationInfo.ScriptLineNumber)
-        Add-Change ((L 'ERROR in {0}: {1}' 'ERROR en {0}: {1}') -f ($fn -replace '^Invoke-', ''), $_.Exception.Message)
+    } finally {
+        $State.Step = $previousStep
     }
 }
 
@@ -267,9 +276,14 @@ try {
 } catch {
     Write-Host ''
     Write-Fail $_.Exception.Message
+    if (-not $State.SummaryShown) { Write-SetupSummary }
+    else { Write-SetupFailures }
 } finally {
     try { Stop-Transcript | Out-Null } catch { }
     # el log completo de esta ejecucion va al panel (tambien si algo fallo)
     try { Send-SetupLog $(if ($selected) { $selected.Key } else { '' }) } catch { }
     if (-not $Unattended) { Write-Host ''; Read-Host (L '  Press Enter to close' '  Pulsa Enter para cerrar') | Out-Null }
 }
+
+if ($State.Failures.Count) { exit 1 }
+exit 0

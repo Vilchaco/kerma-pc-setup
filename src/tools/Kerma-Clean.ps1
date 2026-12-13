@@ -351,9 +351,11 @@ function Invoke-KermaClean {
     if (-not $plan.Count) { Write-Host 'No eligible Kerma-owned components were found.'; return }
     Write-Host ''
     if ($Preview) { Write-Host 'Sandbox cleanup preview (read-only):' }
-    else { Write-Host 'Sandbox cleanup will remove the following items:' }
+    else { Write-Host 'Sandbox cleanup plan:' }
     foreach ($item in $plan) {
-        $suffix = if ($item.Type -eq 'App' -and $item.Legacy) { ' [sin registro de instalación de Kerma Setup]' } else { '' }
+        $suffix = if ($item.Type -eq 'Manual') { ' [manual only]' }
+        elseif ($item.Type -eq 'App' -and $item.Legacy) { ' [sin registro de instalación de Kerma Setup]' }
+        else { '' }
         Write-Host ('  - ' + $item.Name + $suffix)
     }
     Write-Host 'Se conservan RustDesk, Dealer App, configuración de red/firewall, identidad SBX01, contraseña de limpieza y sus evidencias.'
@@ -388,6 +390,7 @@ function Invoke-KermaClean {
     $wingetExe = if ($wingetCommand) { $wingetCommand.Source } else { Join-Path $env:LOCALAPPDATA 'Microsoft\WindowsApps\winget.exe' }
     $ledger = if (Test-Path -LiteralPath $ownershipPath -PathType Leaf) { @(Get-Content -LiteralPath $ownershipPath -Raw | ConvertFrom-Json) } else { @() }
     $failures = 0
+    $manualPending = @()
     foreach ($item in $plan) {
         try {
         $isObsComponent = ($item.Name -eq 'atkAudio OBS plugin' -or $item.Name -eq 'Alt Denoiser VST3' -or ($item.Type -eq 'App' -and $item.PackageId -eq 'OBSProject.OBSStudio'))
@@ -451,7 +454,7 @@ function Invoke-KermaClean {
             continue
         }
         if ($item.Type -eq 'Manual') {
-            $failures++
+            $manualPending += $item.Name
             Write-CleanLog ('Manual removal required: ' + $item.Name)
             Write-Warning $item.Name
             continue
@@ -492,8 +495,12 @@ function Invoke-KermaClean {
             continue
         }
     }
+    if ($manualPending.Count) {
+        Write-Warning ('Manual removal remains (rerunning cleanup will not remove it): ' + ($manualPending -join '; '))
+    }
     if ($failures -gt 0) { throw ('Cleanup had {0} incomplete item(s). Rerun it to retry the remaining entries.' -f $failures) }
-    Write-Host 'Cleanup finished. Kept RustDesk, Dealer App, network/firewall, Sandbox identity, cleanup password, and cleanup evidence.'
+    Write-Host 'Automatic cleanup finished. Kept RustDesk, Dealer App, network/firewall, Sandbox identity, cleanup password, and cleanup evidence.'
+    if ($manualPending.Count) { exit 2 }
 }
 
 try {

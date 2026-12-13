@@ -16,6 +16,7 @@ function Write-Section([string]$title) {
     Write-Host ''
 }
 function Write-Phase([string]$title) {
+    if ($State -is [hashtable] -and $State.ContainsKey('Phase')) { $State.Phase = $title }
     Write-Host ''
     Write-Host ''
     Write-Host "#################  $title  #################" -ForegroundColor Magenta
@@ -24,7 +25,12 @@ function Write-Ok($m)   { Write-Host "  [OK] $m"                          -Foreg
 # sin -f con el mensaje dentro: un mensaje con llaves { } (p. ej. un error de PowerShell) rompia el formato
 function Write-Skip($m) { Write-Host ('  [' + (L 'SKIPPED' 'OMITIDO') + '] ' + $m) -ForegroundColor DarkGray }
 function Write-Warn($m) { Write-Host ('  [' + (L 'WARN' 'AVISO') + '] ' + $m)      -ForegroundColor Yellow }
-function Write-Fail($m) { Write-Host ('  [' + (L 'FAILED' 'ERROR') + '] ' + $m)    -ForegroundColor Red }
+function Write-Fail($m) {
+    Write-Host ('  [' + (L 'FAILED' 'ERROR') + '] ' + $m) -ForegroundColor Red
+    if ($State -is [hashtable] -and $State.ContainsKey('Failures')) {
+        $State.Failures += [pscustomobject]@{ Phase = $State.Phase; Step = $State.Step; Message = [string]$m }
+    }
+}
 function Write-Note($m) { Write-Host "  $m"                               -ForegroundColor Yellow }
 function Add-Change($m) { $State.Changes += $m }
 

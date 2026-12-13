@@ -9,3 +9,4 @@
 ::    Kerma-PCSetup.bat -PC HECTOR -Unattended -Restart
 :: =====================================================================
 powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0Kerma-PCSetup.ps1" %*
+exit /b %ERRORLEVEL%

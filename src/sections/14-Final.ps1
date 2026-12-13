@@ -18,13 +18,30 @@ function Invoke-Verification($pc) {
     }
 }
 
-function Invoke-Finish {
+function Write-SetupFailures {
+    if (-not $State.Failures.Count) {
+        Write-Ok (L 'Setup completed without reported errors.' 'Setup terminó sin errores reportados.')
+        return
+    }
+    Write-Warn ((L 'Setup completed with {0} error(s).' 'Setup terminó con {0} error(es).') -f $State.Failures.Count)
+    foreach ($failure in $State.Failures) {
+        $location = (@($failure.Phase, $failure.Step) | Where-Object { $_ }) -join ' / '
+        if ($location) { $location += ' - ' }
+        Write-Host ('  - ' + $location + $failure.Message) -ForegroundColor Red
+    }
+}
+function Write-SetupSummary {
+    $State.SummaryShown = $true
     Write-Section (L 'SUMMARY' 'RESUMEN')
     if ($State.Changes.Count -eq 0) { Write-Host (L '  Nothing was changed.' '  No se cambió nada.') }
     else { foreach ($c in $State.Changes) { Write-Host "  - $c" } }
     Write-Host ''
+    Write-SetupFailures
     Write-Host ((L '  Log: {0}' '  Registro: {0}') -f $script:LogFile)
     Write-Host ''
+}
+function Invoke-Finish {
+    Write-SetupSummary
     if ($State.NeedsRestart) { Write-Note (L 'A RESTART is needed for the name / login changes to apply.' 'Hace falta REINICIAR para que se apliquen el nombre y el inicio de sesión.') }
 
     if ($script:KeepRemoteAccess) {

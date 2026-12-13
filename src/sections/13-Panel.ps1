@@ -76,6 +76,11 @@ function Send-SetupLog([string]$key) {
 
 function Install-SandboxComponentUpdater($pc, [string]$dataDir) {
     if ($pc.Key -ne 'SBX01' -or $pc.Game -ne 'sandbox' -or $pc.Profile -ne 'Table') { return }
+    $oldTasks = @{}
+    $pausedTasks = @()
+    $previousFiles = @{}
+    $writtenFiles = @()
+    $taskNames = @('Kerma - Sandbox Component Update', 'Kerma - Sandbox Wallpaper', 'Kerma - Sandbox Stream Deck')
     try {
         $parent = Get-Item -LiteralPath $dataDir -Force -ErrorAction Stop
         if ($parent.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'The Kerma data folder is a reparse point.' }
@@ -95,9 +100,39 @@ function Install-SandboxComponentUpdater($pc, [string]$dataDir) {
 
         $source = Join-Path $Root 'tools'
         $base = Join-Path $dataDir 'component-updater'
-        if (-not (Test-Path -LiteralPath $base)) { New-Item -ItemType Directory -Path $base -ErrorAction Stop | Out-Null }
-        $existing = Get-Item -LiteralPath $base -Force -ErrorAction Stop
-        if ($existing.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'The component updater folder is a reparse point.' }
+        $wallDir = Join-Path $dataDir 'wallpaper'
+        $fontsDir = Join-Path $wallDir 'fonts'
+        $sdDir = Join-Path $dataDir 'streamdeck'
+        $trustFile = Join-Path $base 'trust.json'
+        $certFile = Join-Path $base 'approval.cer'
+        $hasTrust = Test-Path -LiteralPath $trustFile -PathType Leaf
+        $hasCertificate = Test-Path -LiteralPath $certFile -PathType Leaf
+        if ($hasTrust -ne $hasCertificate) { throw 'Incomplete Sandbox approval enrollment; repair the certificate and trust record before updating.' }
+        $migrate = $hasTrust -and $hasCertificate
+
+        foreach ($name in $taskNames) {
+            $task = Get-ScheduledTask -TaskPath '\' -TaskName $name -ErrorAction SilentlyContinue
+            if (-not $task) { continue }
+            if (-not $migrate) { throw 'Sandbox updater tasks exist without the enrolled certificate and trust record; repair enrollment before updating.' }
+            if ($task.State -in @('Running', 'Queued')) { throw ('Wait for the Sandbox updater task to finish: ' + $name) }
+            $oldTasks[$name] = [bool]$task.Settings.Enabled
+        }
+
+        $sidType = [Security.Principal.SecurityIdentifier]
+        foreach ($directory in @($base, $wallDir, $fontsDir, $sdDir)) {
+            if (-not (Test-Path -LiteralPath $directory)) { New-Item -ItemType Directory -Path $directory -ErrorAction Stop | Out-Null }
+            $item = Get-Item -LiteralPath $directory -Force
+            if (-not $item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw ('Invalid Sandbox directory: ' + $directory) }
+            $acl = Get-Acl -LiteralPath $directory
+            if ($trustedSids -notcontains $acl.GetOwner($sidType).Value) { throw ('Untrusted owner on: ' + $directory) }
+            foreach ($rule in $acl.GetAccessRules($true, $true, $sidType)) {
+                if ($rule.AccessControlType -eq [Security.AccessControl.AccessControlType]::Allow -and
+                    -not ($rule.PropagationFlags -band [Security.AccessControl.PropagationFlags]::InheritOnly) -and
+                    $trustedSids -notcontains $rule.IdentityReference.Value -and ($rule.FileSystemRights -band $writeRights)) {
+                    throw ('Untrusted write access on: ' + $directory)
+                }
+            }
+        }
         $security = New-Object Security.AccessControl.DirectorySecurity
         $security.SetAccessRuleProtection($true, $false)
         $administrators = New-Object Security.Principal.SecurityIdentifier('S-1-5-32-544')
@@ -108,52 +143,76 @@ function Install-SandboxComponentUpdater($pc, [string]$dataDir) {
         }
         Set-Acl -LiteralPath $base -AclObject $security -ErrorAction Stop
 
-        foreach ($name in @('SandboxComponentUpdater.ps1', 'Register-SandboxComponentUpdater.ps1')) {
-            $destination = Join-Path $base $name
-            if (Test-Path -LiteralPath $destination) {
-                $item = Get-Item -LiteralPath $destination -Force
-                if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw ('Updater script is a reparse point: ' + $name) }
+        $files = @(
+            @{ Source = (Join-Path $source 'SandboxComponentUpdater.ps1'); Destination = (Join-Path $base 'SandboxComponentUpdater.ps1') },
+            @{ Source = (Join-Path $source 'Register-SandboxComponentUpdater.ps1'); Destination = (Join-Path $base 'Register-SandboxComponentUpdater.ps1') },
+            @{ Source = (Join-Path $source 'Apply-SandboxWallpaper.ps1'); Destination = (Join-Path $wallDir 'Apply-SandboxWallpaper.ps1') },
+            @{ Source = (Join-Path $Root 'sections\12-Fondo.ps1'); Destination = (Join-Path $wallDir 'Fondo-Dibujo.ps1') },
+            @{ Source = (Join-Path $source 'Apply-SandboxStreamDeck.ps1'); Destination = (Join-Path $sdDir 'Apply-SandboxStreamDeck.ps1') }
+        )
+        foreach ($fontName in @('Orbitron-Black.ttf', 'Sora-Regular.ttf')) {
+            $files += @{ Source = (Join-Path (Get-AssetsDir) ('fonts\' + $fontName)); Destination = (Join-Path $fontsDir $fontName) }
+        }
+        $cardFile = Join-Path $wallDir 'wallpaper-card.json'
+        foreach ($path in @($files.Destination) + @($cardFile)) {
+            if (Test-Path -LiteralPath $path) {
+                $item = Get-Item -LiteralPath $path -Force
+                if ($item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw ('Invalid Sandbox file: ' + $path) }
+                $acl = Get-Acl -LiteralPath $path
+                if ($trustedSids -notcontains $acl.GetOwner($sidType).Value) { throw ('Untrusted owner on: ' + $path) }
+                foreach ($rule in $acl.GetAccessRules($true, $true, $sidType)) {
+                    if ($rule.AccessControlType -eq [Security.AccessControl.AccessControlType]::Allow -and
+                        $trustedSids -notcontains $rule.IdentityReference.Value -and ($rule.FileSystemRights -band $writeRights)) {
+                        throw ('Untrusted write access on: ' + $path)
+                    }
+                }
+                $previousFiles[$path] = [IO.File]::ReadAllBytes($path)
             }
         }
-        Copy-Item -LiteralPath (Join-Path $source 'SandboxComponentUpdater.ps1') -Destination (Join-Path $base 'SandboxComponentUpdater.ps1') -Force -ErrorAction Stop
-        Copy-Item -LiteralPath (Join-Path $source 'Register-SandboxComponentUpdater.ps1') -Destination (Join-Path $base 'Register-SandboxComponentUpdater.ps1') -Force -ErrorAction Stop
+        foreach ($name in $oldTasks.Keys) {
+            if ((Get-ScheduledTask -TaskPath '\' -TaskName $name -ErrorAction Stop).State -in @('Running', 'Queued')) {
+                throw ('Task started during preflight; retry when idle: ' + $name)
+            }
+            if ($oldTasks[$name]) {
+                Disable-ScheduledTask -TaskPath '\' -TaskName $name -ErrorAction Stop | Out-Null
+                $pausedTasks += $name
+            }
+        }
 
-        # Aplicador del fondo (contexto de usuario): carpeta propia, legible por el usuario y
-        # solo escribible por SYSTEM y Administradores (hereda la ACL ya validada de $dataDir).
-        $wallDir = Join-Path $dataDir 'wallpaper'
-        if (-not (Test-Path -LiteralPath $wallDir)) { New-Item -ItemType Directory -Path $wallDir -ErrorAction Stop | Out-Null }
-        if ((Get-Item -LiteralPath $wallDir -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'The wallpaper folder is a reparse point.' }
-        Copy-Item -LiteralPath (Join-Path $source 'Apply-SandboxWallpaper.ps1') -Destination (Join-Path $wallDir 'Apply-SandboxWallpaper.ps1') -Force -ErrorAction Stop
-        Copy-Item -LiteralPath (Join-Path $Root 'sections\12-Fondo.ps1') -Destination (Join-Path $wallDir 'Fondo-Dibujo.ps1') -Force -ErrorAction Stop
-        $fontsDir = Join-Path $wallDir 'fonts'
-        if (-not (Test-Path -LiteralPath $fontsDir)) { New-Item -ItemType Directory -Path $fontsDir -ErrorAction Stop | Out-Null }
-        foreach ($fontName in @('Orbitron-Black.ttf', 'Sora-Regular.ttf')) {
-            Copy-Item -LiteralPath (Join-Path (Get-AssetsDir) ('fonts\' + $fontName)) -Destination (Join-Path $fontsDir $fontName) -Force -ErrorAction Stop
+        foreach ($file in $files) {
+            $writtenFiles += $file.Destination
+            Copy-Item -LiteralPath $file.Source -Destination $file.Destination -Force -ErrorAction Stop
         }
         $tagInfo = Get-WallpaperTag $pc
         $cardName = if ($pc.WallpaperText) { $pc.WallpaperText } else { $pc.Label }
-        ([ordered]@{ name = [string]$cardName; tag = [string]$tagInfo.Text; color = [string]$tagInfo.Color } | ConvertTo-Json -Compress) | Set-Content -LiteralPath (Join-Path $wallDir 'wallpaper-card.json') -Encoding UTF8
-        # Aplicador del Stream Deck (contexto de usuario): misma carpeta protegida que el fondo
-        $sdDir = Join-Path $dataDir 'streamdeck'
-        if (-not (Test-Path -LiteralPath $sdDir)) { New-Item -ItemType Directory -Path $sdDir -ErrorAction Stop | Out-Null }
-        if ((Get-Item -LiteralPath $sdDir -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'The Stream Deck folder is a reparse point.' }
-        Copy-Item -LiteralPath (Join-Path $source 'Apply-SandboxStreamDeck.ps1') -Destination (Join-Path $sdDir 'Apply-SandboxStreamDeck.ps1') -Force -ErrorAction Stop
+        $writtenFiles += $cardFile
+        [ordered]@{ name = [string]$cardName; tag = [string]$tagInfo.Text; color = [string]$tagInfo.Color } |
+            ConvertTo-Json -Compress | Set-Content -LiteralPath $cardFile -Encoding UTF8
 
-        $trustFile = Join-Path $base 'trust.json'
-        $certFile = Join-Path $base 'approval.cer'
-        if (-not (Test-Path -LiteralPath $trustFile) -or -not (Test-Path -LiteralPath $certFile)) {
+        if (-not $migrate) {
             Write-Note (L '  Sandbox component updater is prepared but not enrolled. An administrator must enroll the approval certificate once.' '  El actualizador por componentes de Sandbox quedó preparado, pero falta enrolarlo. Un administrador debe agregar el certificado de aprobación una vez.')
             Write-Note (L '  Enrollment script: C:\ProgramData\Kerma\component-updater\Register-SandboxComponentUpdater.ps1' '  Script de enrolamiento: C:\ProgramData\Kerma\component-updater\Register-SandboxComponentUpdater.ps1')
             return
         }
-        $task = Get-ScheduledTask -TaskPath '\' -TaskName 'Kerma - Sandbox Component Update' -ErrorAction SilentlyContinue
-        if ($task) {
-            Write-Ok (L 'Sandbox approved component updater is scheduled every 10 minutes.' 'Actualizador de componentes aprobados de Sandbox programado cada 10 minutos.')
-        } else {
-            Write-Note (L '  Approval key is enrolled, but its scheduled task is missing. Re-run the enrollment script as Administrator.' '  La clave de aprobación está enrolada, pero falta la tarea. Vuelve a ejecutar el script de enrolamiento como administrador.')
-        }
+        & (Join-Path $base 'Register-SandboxComponentUpdater.ps1') -PublicCertificatePath $certFile -ReactivateTasks $pausedTasks
+        Write-Ok (L 'Sandbox component updater tasks migrated with the enrolled certificate.' 'Se migraron las tareas del actualizador de Sandbox con el certificado enrolado.')
     } catch {
-        Write-Warn ((L 'Sandbox component updater could not be prepared: {0}' 'No se pudo preparar el actualizador de componentes de Sandbox: {0}') -f $_.Exception.Message)
+        $original = $_
+        $rollbackErrors = @()
+        foreach ($path in $writtenFiles) {
+            try {
+                if ($previousFiles.ContainsKey($path)) { [IO.File]::WriteAllBytes($path, $previousFiles[$path]) }
+                elseif (Test-Path -LiteralPath $path) { Remove-Item -LiteralPath $path -Force }
+            } catch { $rollbackErrors += $_.Exception.Message }
+        }
+        foreach ($name in $pausedTasks) {
+            try { Enable-ScheduledTask -TaskPath '\' -TaskName $name -ErrorAction Stop | Out-Null }
+            catch { $rollbackErrors += $_.Exception.Message }
+        }
+        Write-Fail ((L 'Sandbox component updater could not be prepared: {0}' 'No se pudo preparar el actualizador de componentes de Sandbox: {0}') -f $original.Exception.Message)
+        foreach ($rollbackError in $rollbackErrors) {
+            Write-Fail ((L 'Sandbox updater rollback could not be completed: {0}' 'No se pudo completar la reversión del actualizador de Sandbox: {0}') -f $rollbackError)
+        }
     }
 }
 function Test-PanelRegistered { return (Test-Path -LiteralPath (Join-Path $env:ProgramData 'Kerma\status.key')) }
@@ -266,7 +325,7 @@ function Invoke-StatusPanel($pc) {
     try {
         $res = Invoke-TaskAndWait $taskName
         if ($res -eq 0) { Write-Ok ((L 'First report sent. See it at {0}/estado' 'Primer informe enviado. Míralo en {0}/estado') -f $PanelBase) }
-        else { Write-Warn ((L 'The first report failed (code {0}). See {1}\status.log' 'El primer informe falló (código {0}). Mira {1}\status.log') -f $res, $dir) }
-    } catch { Write-Warn ((L 'Could not send the first report now: {0}' 'No se pudo enviar el primer informe ahora: {0}') -f $_.Exception.Message) }
+        else { Write-Fail ((L 'The first report failed (code {0}). See {1}\status.log' 'El primer informe falló (código {0}). Mira {1}\status.log') -f $res, $dir) }
+    } catch { Write-Fail ((L 'Could not send the first report now: {0}' 'No se pudo enviar el primer informe ahora: {0}') -f $_.Exception.Message) }
     Add-Change (L 'Status panel: reports every 5 minutes' 'Panel de estado: informa cada 5 minutos')
 }
