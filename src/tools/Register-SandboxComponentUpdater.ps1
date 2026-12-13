@@ -115,7 +115,9 @@ if (Test-Path -LiteralPath $streamDeckScript -PathType Leaf) {
     )
     $sdArgs = '--headless powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "{0}"' -f $streamDeckScript
     $sdAction = New-ScheduledTaskAction -Execute 'conhost.exe' -Argument $sdArgs
-    $sdPrincipal = New-ScheduledTaskPrincipal -GroupId 'BUILTIN\Users' -RunLevel Limited
+    # Highest: Stream Deck arranca elevado (tarea de arranque) y un proceso Limited no puede cerrarlo.
+    # Solo ejecuta un script de ProgramData (escribible solo por SYSTEM/Admins) y un layout firmado.
+    $sdPrincipal = New-ScheduledTaskPrincipal -GroupId 'BUILTIN\Users' -RunLevel Highest
     $sdSettings = New-ScheduledTaskSettingsSet -StartWhenAvailable -MultipleInstances IgnoreNew -ExecutionTimeLimit (New-TimeSpan -Minutes 10)
     Register-ScheduledTask -TaskName 'Kerma - Sandbox Stream Deck' -Action $sdAction -Trigger $sdTriggers -Principal $sdPrincipal -Settings $sdSettings -Force -ErrorAction Stop | Out-Null
     Write-Host 'Sandbox Stream Deck task scheduled at logon and hourly (user context).'
