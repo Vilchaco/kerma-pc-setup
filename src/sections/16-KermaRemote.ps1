@@ -10,6 +10,7 @@ $RemoteDir = 'C:\ProgramData\Kerma\remote'
 
 function Get-RemoteCommands($pc) {
     if (-not $RemoteCfg) { return $null }
+    if ($pc.NoRemote) { return $null }   # PC que no usa Kerma Remote (p. ej. Sandbox)
     # Sandbox (varios juegos): las ordenes de todos juntas; el texto es el mismo en todos
     $games = @(if ($pc.Games) { $pc.Games } elseif ($pc.Game) { $pc.Game })
     if (-not $games.Count) { return $null }
