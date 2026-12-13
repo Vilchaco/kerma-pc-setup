@@ -11,7 +11,10 @@
 #  Exit 0 applied/already applied, 2 pending, 1 failed. See streamdeck-apply.log.
 # =====================================================================
 [CmdletBinding()]
-param([Parameter(Mandatory)][string]$OperatorSid)
+param(
+    [Parameter(Mandatory)][string]$OperatorSid,
+    [switch]$RestoreDealerWindow
+)
 
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
@@ -145,60 +148,41 @@ function Get-PageManifestPath([string]$profileDir) {
     return $page
 }
 
-# La Dealer App debe quedar maximizada y con el foco sobre todas las ventanas (al reabrir Stream Deck lo roba)
-function Set-DealerAppForeground {
+# After a Stream Deck restart, return focus once without making Dealer Control topmost.
+function Set-DealerAppForeground([switch]$ClearOnly) {
     $dealerExe = Join-Path $env:LOCALAPPDATA 'Dealer Control\dealer-control.exe'
-    if (-not (Test-Path -LiteralPath $dealerExe -PathType Leaf)) { return }
+    if (-not (Test-Path -LiteralPath $dealerExe -PathType Leaf)) {
+        if ($ClearOnly) { throw 'Dealer Control executable not found.' }
+        return
+    }
     Assert-RealPath $dealerExe
-    $deadline = (Get-Date).AddSeconds(45)
-    while ((Get-Date) -lt $deadline -and -not (Get-VerifiedSessionProcess 'StreamDeck' $sdExe | Where-Object { $_.MainWindowHandle -ne 0 })) { Start-Sleep -Seconds 1 }
-    Start-Sleep -Seconds 4
+    if (-not $ClearOnly) {
+        $deadline = (Get-Date).AddSeconds(15)
+        while ((Get-Date) -lt $deadline -and -not (Get-VerifiedSessionProcess 'StreamDeck' $sdExe | Where-Object { $_.MainWindowHandle -ne 0 })) { Start-Sleep -Seconds 1 }
+    }
     $dealer = Get-VerifiedSessionProcess 'dealer-control' $dealerExe | Where-Object { $_.MainWindowHandle -ne 0 } | Select-Object -First 1
-    if (-not $dealer) { Write-ApplyLog 'Dealer App is not running; focus not restored.'; return }
-    Add-Type -Namespace K -Name W -MemberDefinition @'
-[DllImport("user32.dll")] public static extern bool ShowWindow(System.IntPtr h, int c);
+    if (-not $dealer) {
+        if ($ClearOnly) { throw 'Dealer Control has no window in the operator session.' }
+        Write-ApplyLog 'Dealer Control has no window; focus not restored.'
+        return
+    }
+    if (-not ('K.W' -as [type])) {
+        Add-Type -Namespace K -Name W -MemberDefinition @'
 [DllImport("user32.dll")] public static extern bool SetForegroundWindow(System.IntPtr h);
-[DllImport("user32.dll")] public static extern bool SetWindowPos(System.IntPtr h, System.IntPtr a, int x, int y, int cx, int cy, uint f);
-[DllImport("user32.dll")] public static extern bool BringWindowToTop(System.IntPtr h);
-[DllImport("user32.dll")] public static extern System.IntPtr GetForegroundWindow();
-[DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(System.IntPtr h, out uint p);
-[DllImport("user32.dll")] public static extern bool AttachThreadInput(uint a, uint b, bool x);
-[DllImport("kernel32.dll")] public static extern uint GetCurrentThreadId();
-[DllImport("user32.dll")] public static extern void keybd_event(byte v, byte s, uint f, System.UIntPtr e);
+[DllImport("user32.dll", SetLastError = true)] public static extern bool SetWindowPos(System.IntPtr h, System.IntPtr a, int x, int y, int cx, int cy, uint f);
 '@
-    $focused = $false
-    for ($try = 1; $try -le 8; $try++) {
-        # la ventana de Stream Deck (se muestra sola unos segundos despues de abrirse) se minimiza; la app sigue en marcha
-        foreach ($sd in @(Get-VerifiedSessionProcess 'StreamDeck' $sdExe | Where-Object { $_.MainWindowHandle -ne 0 })) { [void][K.W]::ShowWindow($sd.MainWindowHandle, 6) }
-        Start-Sleep -Milliseconds 500
-        $dealer = Get-VerifiedSessionProcess 'dealer-control' $dealerExe | Where-Object { $_.MainWindowHandle -ne 0 } | Select-Object -First 1
-        if ($dealer) {
-            $h = $dealer.MainWindowHandle
-            $fp = [uint32]0
-            $ft = [K.W]::GetWindowThreadProcessId([K.W]::GetForegroundWindow(), [ref]$fp)
-            $me = [K.W]::GetCurrentThreadId()
-            $at = ($ft -ne 0 -and $ft -ne $me) -and [K.W]::AttachThreadInput($me, $ft, $true)
-            [void][K.W]::ShowWindow($h, 3)
-            [void][K.W]::SetWindowPos($h, [IntPtr](-1), 0, 0, 0, 0, 0x0003)   # HWND_TOPMOST: se queda por encima de todo (la app no tiene dialogos)
-            [void][K.W]::BringWindowToTop($h); [void][K.W]::SetForegroundWindow($h)
-            if ($at) { [void][K.W]::AttachThreadInput($me, $ft, $false) }
-            Start-Sleep -Milliseconds 300
-            if ([K.W]::GetForegroundWindow() -ne $h) { [K.W]::keybd_event(0x12, 0, 0, [System.UIntPtr]::Zero); [void][K.W]::SetForegroundWindow($h); [K.W]::keybd_event(0x12, 0, 2, [System.UIntPtr]::Zero) }
-            $focused = ([K.W]::GetForegroundWindow() -eq $h)
-        }
-        if ($try -lt 8) { Start-Sleep -Seconds 6 }
     }
-    $other = ''
-    if (-not $focused) {
-        try {
-            $fpid = [uint32]0
-            [void][K.W]::GetWindowThreadProcessId([K.W]::GetForegroundWindow(), [ref]$fpid)
-            $fproc = Get-Process -Id $fpid -ErrorAction Stop
-            $other = ' (foreground: ' + $fproc.ProcessName + ' - ' + $fproc.MainWindowTitle + ')'
-        } catch { }
+    $h = $dealer.MainWindowHandle
+    # HWND_NOTOPMOST with SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE.
+    if (-not [K.W]::SetWindowPos($h, [IntPtr](-2), 0, 0, 0, 0, 0x0013)) {
+        throw ('Windows did not clear the Dealer Control topmost flag (error {0}).' -f [Runtime.InteropServices.Marshal]::GetLastWin32Error())
     }
-    $now = if ($focused) { 'focused' } else { 'could not be focused' + $other }
-    Write-ApplyLog ('Dealer App ' + $now + ' after Stream Deck restart.')
+    if ($ClearOnly) {
+        Write-Host 'Dealer Control is back at normal window priority.'
+        return
+    }
+    if ([K.W]::SetForegroundWindow($h)) { Write-ApplyLog 'Dealer Control focused after Stream Deck restart.' }
+    else { Write-ApplyLog 'Windows did not grant Dealer Control focus after Stream Deck restart.' }
 }
 
 function Read-ApplyRequest([string]$directory) {
@@ -370,6 +354,11 @@ function Invoke-LayoutSync {
 }
 
 try {
+    if ($RestoreDealerWindow) {
+        Assert-OperatorSession
+        Set-DealerAppForeground -ClearOnly
+        exit 0
+    }
     $code = Invoke-LayoutSync
     Write-ApplyReceipt $dir $code
     exit $code
