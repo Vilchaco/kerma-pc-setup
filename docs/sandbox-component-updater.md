@@ -30,6 +30,19 @@ La publicación estable de una release no autoriza por sí misma el piloto. En e
 .\tools\New-SandboxComponentApproval.ps1 -Version 5.24.3 -CertificateThumbprint '<huella del certificado de firma>'
 ~~~
 
+Sin `-Components` el script genera el manifiesto schema 1 de siempre (solo el recolector `Kerma-Status.ps1`), con el mismo formato que ya consume el actualizador.
+
+Para aprobar varios componentes tipados de la misma release, usa `-Components` con uno o dos de estos valores, sin repetirlos:
+
+~~~powershell
+.\tools\New-SandboxComponentApproval.ps1 -Version 5.24.3 -CertificateThumbprint '<huella del certificado de firma>' -Components status-collector,wallpaper-template
+~~~
+
+- `status-collector`: recolector del panel. Incluye `collectorSha256`, el SHA-256 de `Kerma_PC_Setup/Kerma-Status.ps1` dentro del ZIP.
+- `wallpaper-template`: plantilla de fondo. Incluye `entry` (`Kerma_PC_Setup/assets/wallpaper/base.jpg`) y `entrySha256`, el SHA-256 del contenido de esa entrada del ZIP.
+
+Ambos componentes salen de la misma release y comparten `assetName`, `assetUrl` y `zipSha256`. El manifiesto schema 2 tiene la forma `{"schema":2,"components":[...]}`. Solo acepta esos dos tipos; no admite comandos libres. Publica un schema 2 solo cuando el actualizador instalado en las PCs ya lo verifique, porque el verificador actual solo acepta schema 1.
+
 Revisa updates/sandbox/approved.json y approved.sig y publícalos en `codex/sandbox-integrated-test` para la prueba. El push a esa rama publica la aprobación central para la mesa enrolada. El script de firma descarga la release exacta, comprueba que sea estable, valida la versión incluida en el paquete y calcula los SHA-256 del ZIP completo y del recolector. La firma RSA-SHA256 cubre la versión, el asset, ambos hashes y la URL exacta de la release.
 
 El verificador rechaza cualquier firma, huella, URL, identidad, versión o hash que no coincida. Extrae una sola ruta fija del ZIP, valida la sintaxis y ejecuta el modo -Print -NoSend antes de sustituir el archivo. El cambio es atómico y guarda una copia anterior. La versión aplicada se registra después del reemplazo, de modo que la siguiente revisión puede terminar una actualización interrumpida.
