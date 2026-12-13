@@ -127,6 +127,11 @@ if ($action.Count -ne 1 -or [string]$action[0].Execute -ine $launcher -or
     throw 'The scanner task action differs from the expected launcher and serial settings.'
 }
 
+# Si esta misma version aprobada ya esta instalada no hay nada que confirmar ni que reiniciar.
+if ((Test-Path -LiteralPath $target -PathType Leaf) -and (Get-FileHash -LiteralPath $target -Algorithm SHA256 -ErrorAction Stop).Hash -ceq $request.sha256.ToUpperInvariant()) {
+    Write-Host 'This exact approved bridge is already installed; the scanner was not touched. This check did not verify a live COM3 connection.'
+    exit 0
+}
 $phrase = 'APPLY DATALOGIC {0} SBX01' -f $request.version
 Write-Host ('Approved bridge: version {0}, SHA-256 {1}' -f $request.version, $request.sha256)
 Write-Host 'Applying this update briefly stops and restarts the scanner. Run only between practice sessions.' -ForegroundColor Yellow
