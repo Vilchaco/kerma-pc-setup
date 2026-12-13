@@ -96,8 +96,9 @@ if (Test-Path -LiteralPath $wallpaperScript -PathType Leaf) {
         (New-ScheduledTaskTrigger -AtLogOn),
         (New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(1) -RepetitionInterval (New-TimeSpan -Hours 1))
     )
-    $userArgs = '-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "{0}"' -f $wallpaperScript
-    $userAction = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument $userArgs
+    # conhost --headless evita que parpadee una ventana de consola en la sesion del usuario
+    $userArgs = '--headless powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "{0}"' -f $wallpaperScript
+    $userAction = New-ScheduledTaskAction -Execute 'conhost.exe' -Argument $userArgs
     $userPrincipal = New-ScheduledTaskPrincipal -GroupId 'BUILTIN\Users' -RunLevel Limited
     $userSettings = New-ScheduledTaskSettingsSet -StartWhenAvailable -MultipleInstances IgnoreNew -ExecutionTimeLimit (New-TimeSpan -Minutes 10)
     Register-ScheduledTask -TaskName 'Kerma - Sandbox Wallpaper' -Action $userAction -Trigger $userTriggers -Principal $userPrincipal -Settings $userSettings -Force -ErrorAction Stop | Out-Null
