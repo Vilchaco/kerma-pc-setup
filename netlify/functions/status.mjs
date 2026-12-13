@@ -25,6 +25,7 @@
 // Environment: STATUS_PIN (machines), STATUS_WRITE_KEY (PCs), INVENTORY_KEY (Tech Inventory), and the Google ones of auth.mjs. Never in the repo: it is public.
 // 5 wrong PINs in 15 min lock the PIN for 15 min (blob lock/fails), same as Kerma Tips.
 import { getStore } from '@netlify/blobs';
+import { storeName, isProduction } from '../shared/environment.mjs';
 import { notify } from '../shared/notify.mjs';
 import { AuthError, readSession, verifyGoogleToken, makeCookie, clearCookie, googleClientId, domain } from '../shared/auth.mjs';
 
@@ -177,7 +178,7 @@ async function savePcReport(store, report) {
 }
 
 export default async (req) => {
-  const store = getStore({ name: 'kerma-status', consistency: 'strong' });
+  const store = getStore({ name: storeName(), consistency: 'strong' });
   const url = new URL(req.url);
   const path = url.pathname.replace(/\/+$/, '');
   try {

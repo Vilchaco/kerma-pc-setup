@@ -13,6 +13,7 @@
 //   - audio de la mesa (setup 5.24+): Mic Dealer borrado, silenciado, sin escucha o sin filtro de ruido,
 //     y la Scarlett desconectada
 import { getStore } from '@netlify/blobs';
+import { storeName, isProduction } from '../shared/environment.mjs';
 import { notify } from '../shared/notify.mjs';
 
 export const config = { schedule: '*/5 * * * *' };
@@ -93,7 +94,8 @@ function problems(p, now) {
 }
 
 export default async (req) => {
-  const store = getStore({ name: 'kerma-status', consistency: 'strong' });
+  const store = getStore({ name: storeName(), consistency: 'strong' });
+  if (!isProduction()) return; // entorno de pruebas: nunca avisar a los canales reales
   if (!(process.env.TELEGRAM_BOT_TOKEN && process.env.TELEGRAM_CHAT_ID) && !process.env.SLACK_WEBHOOK_URL) return;
   const now = new Date();
   const state = (await store.get('alerts/state', { type: 'json' })) || { open: {}, seen: {}, events: {} };

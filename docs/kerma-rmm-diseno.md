@@ -148,3 +148,10 @@ Código de referencia: `netlify/shared/rmm-schema.mjs`; pruebas: `npm test` (`te
 **Resultado por acción** (PC → panel): `pc`, `manifestId`, `sequence`, `signers` (huellas que firmaron), y por acción `id`, `status` (`applied` | `unchanged` | `failed` | `rolled-back` | `skipped` | `pending-confirm`), `durationMs`, `appliedSha256`, `message` (≤500). El panel lo guarda como auditoría.
 
 **Siguiente en H0:** endpoints Netlify (cola, resultados, auditoría) sobre este esquema; en el agente, verificar `schema:3` con estas reglas, guardar `lastSequence` por PC y enviar resultados; después, autoactualización A/B.
+
+## 11. Entorno de pruebas (sin tocar producción)
+
+- **Código:** `netlify/shared/environment.mjs` usa `CONTEXT` de Netlify. En `production` (rama `main`) todo igual. En `branch-deploy` / `deploy-preview` se usa el almacén `kerma-status-test` (no `kerma-status`) y `notify` **no envía** a Telegram/Slack. Antes, un despliegue de rama habría escrito en el almacén real (Blobs es compartido por sitio).
+- **Despliegue de pruebas:** la rama `codex/sandbox-integrated-test` se publica como branch deploy en `https://codex-sandbox-integrated-test--kermasetup.netlify.app` (hay que activarlo en Netlify: Site configuration → Build & deploy → Branches and deploy contexts → Let me add individual branches).
+- **PCs de prueba:** solo Sandbox 01, apuntando a esa URL mediante `Panel.Base` (ajuste local, no en `main`) y su propia clave de escritura de pruebas. Producción no cambia.
+- **Variables de entorno:** por contexto en Netlify (claves `STATUS_WRITE_KEY`, `STATUS_PIN` distintas para Deploy previews/Branch deploys). El login con Google necesita añadir la URL de pruebas a los URI de redirección autorizados.

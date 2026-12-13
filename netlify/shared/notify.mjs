@@ -1,6 +1,8 @@
 // Envio de avisos: Telegram (TELEGRAM_BOT_TOKEN + TELEGRAM_CHAT_ID) y/o Slack (SLACK_WEBHOOK_URL).
+import { isProduction } from './environment.mjs';
 export async function notify(text) {
   const out = [];
+  if (!isProduction()) return ['test-environment: not sent']; // pruebas: nunca a los canales reales
   const tok = process.env.TELEGRAM_BOT_TOKEN, chat = process.env.TELEGRAM_CHAT_ID;
   if (tok && chat) {
     const r = await fetch(`https://api.telegram.org/bot${tok}/sendMessage`, {
