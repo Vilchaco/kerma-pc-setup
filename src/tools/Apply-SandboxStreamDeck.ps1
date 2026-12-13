@@ -146,7 +146,9 @@ function Invoke-LayoutSync {
             }
             $tmpFile = $item.PageFile + '.kerma-tmp'
             [IO.File]::WriteAllText($tmpFile, (ConvertTo-Json -InputObject $page -Depth 30 -Compress), $utf8)
-            [IO.File]::Replace($tmpFile, $item.PageFile, $null)
+            $oldFile = $item.PageFile + '.kerma-old'
+            [IO.File]::Replace($tmpFile, $item.PageFile, $oldFile)
+            Remove-Item -LiteralPath $oldFile -Force -ErrorAction SilentlyContinue
         }
         Write-ApplyLog ('Stream Deck layout applied: {0} move(s); backup in {1}' -f $count, $backup)
     } catch {
