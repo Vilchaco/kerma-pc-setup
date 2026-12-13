@@ -47,14 +47,21 @@ function Assert-TrustedPath([string]$path, [bool]$directory, [switch]$AllowWindo
     if ($AllowWindowsInstaller) { $owners += 'S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464' }
     $item = Get-Item -LiteralPath $path -Force
     if (($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -or ($directory -and -not $item.PSIsContainer) -or (-not $directory -and $item.PSIsContainer)) { throw ('Unsafe path: ' + $path) }
-    $acl = Get-Acl -LiteralPath $path
-    $owner = (New-Object Security.Principal.NTAccount($acl.Owner)).Translate([Security.Principal.SecurityIdentifier]).Value
-    if ($owners -notcontains $owner) { throw ('Untrusted owner on: ' + $path) }
-    foreach ($rule in $acl.Access) {
+    try {
+        $acl = Get-Acl -LiteralPath $path -ErrorAction Stop
+        $sidType = [Security.Principal.SecurityIdentifier]
+        $owner = $acl.GetOwner($sidType).Value
+        $rules = $acl.GetAccessRules($true, $true, $sidType)
+    } catch {
+        throw ('Could not verify permissions on {0}: {1}' -f $path, $_.Exception.Message)
+    }
+    if ($owners -notcontains $owner) { throw ('Untrusted owner on {0}: {1}' -f $path, $owner) }
+    foreach ($rule in $rules) {
         if ($rule.AccessControlType -ne [Security.AccessControl.AccessControlType]::Allow -or
-            ($rule.PropagationFlags -band [Security.AccessControl.PropagationFlags]::InheritOnly)) { continue }
-        $sid = $rule.IdentityReference.Translate([Security.Principal.SecurityIdentifier]).Value
-        if ($owners -notcontains $sid -and ([Security.AccessControl.FileSystemRights]$rule.FileSystemRights -band $script:writeRights)) { throw ('Untrusted write permission on: ' + $path) }
+            ($rule.PropagationFlags -band [Security.AccessControl.PropagationFlags]::InheritOnly) -or
+            -not ([Security.AccessControl.FileSystemRights]$rule.FileSystemRights -band $script:writeRights)) { continue }
+        $sid = $rule.IdentityReference.Value
+        if ($owners -notcontains $sid) { throw ('Untrusted write permission on {0}: {1}' -f $path, $sid) }
     }
 }
 
