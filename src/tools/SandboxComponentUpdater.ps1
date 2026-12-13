@@ -171,6 +171,17 @@ function Update-StatusCollector([object]$approval) {
         if (Test-Path -LiteralPath $stage) { Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction SilentlyContinue }
     }
 }
+function Reset-WallpaperAcl {
+    # Un archivo movido dentro del volumen conserva los permisos de su origen (carpeta solo SYSTEM/Administradores).
+    # Se restablecen los heredados de la carpeta del fondo para que el aplicador de usuario pueda leerlo.
+    foreach ($name in @('wallpaper-base.jpg', 'wallpaper-base.jpg.previous')) {
+        $path = Join-Path $stagedDir $name
+        if (Test-Path -LiteralPath $path -PathType Leaf) {
+            $output = & icacls.exe $path /reset 2>&1
+            if ($LASTEXITCODE -ne 0) { throw ('Could not reset permissions on {0}: {1}' -f $path, ($output -join ' ')) }
+        }
+    }
+}
 function Publish-WallpaperFile([string]$extracted, [string]$version, [string]$entrySha) {
     $stagedFile = Join-Path $stagedDir 'wallpaper-base.jpg'
     $stagedBackup = Join-Path $stagedDir 'wallpaper-base.jpg.previous'
@@ -188,6 +199,7 @@ function Publish-WallpaperFile([string]$extracted, [string]$version, [string]$en
     $hadPrevious = Test-Path -LiteralPath $stagedFile -PathType Leaf
     if ($hadPrevious) { [IO.File]::Replace($extracted, $stagedFile, $stagedBackup) }
     else { [IO.File]::Move($extracted, $stagedFile) }
+    Reset-WallpaperAcl
     try {
         Save-WallpaperState $version $entrySha
     } catch {
@@ -213,7 +225,7 @@ function Update-WallpaperBranchTemplate([object]$component) {
         try { $wallState = Get-Content -LiteralPath $stateFile -Raw | ConvertFrom-Json } catch { Stop-Update 'Installed wallpaper state is invalid.' }
         if ($wallState.component -ne 'wallpaper-template' -or $wallState.sha256 -notmatch '^[A-Fa-f0-9]{64}$') { Stop-Update 'Installed wallpaper state has unsupported fields.' }
         if (([string]$wallState.sha256).ToUpperInvariant() -eq $entrySha -and (Test-Path -LiteralPath $stagedFile -PathType Leaf) -and
-            ((Get-FileHash -LiteralPath $stagedFile -Algorithm SHA256 -ErrorAction Stop).Hash -eq $entrySha)) { return }
+            ((Get-FileHash -LiteralPath $stagedFile -Algorithm SHA256 -ErrorAction Stop).Hash -eq $entrySha)) { Reset-WallpaperAcl; return }
     }
     $stage = Join-Path $base ('stage-' + [guid]::NewGuid())
     New-Item -ItemType Directory -Path $stage -Force | Out-Null
@@ -242,7 +254,7 @@ function Update-WallpaperTemplate([object]$component) {
         try { $wallState = Get-Content -LiteralPath $stateFile -Raw | ConvertFrom-Json } catch { Stop-Update 'Installed wallpaper state is invalid.' }
         if ($wallState.component -ne 'wallpaper-template' -or $wallState.sha256 -notmatch '^[A-Fa-f0-9]{64}$') { Stop-Update 'Installed wallpaper state has unsupported fields.' }
         if (([string]$wallState.sha256).ToUpperInvariant() -eq $entrySha -and (Test-Path -LiteralPath $stagedFile -PathType Leaf) -and
-            ((Get-FileHash -LiteralPath $stagedFile -Algorithm SHA256 -ErrorAction Stop).Hash -eq $entrySha)) { return }
+            ((Get-FileHash -LiteralPath $stagedFile -Algorithm SHA256 -ErrorAction Stop).Hash -eq $entrySha)) { Reset-WallpaperAcl; return }
     }
 
     $stage = Join-Path $base ('stage-' + [guid]::NewGuid())
