@@ -1,1 +1,1 @@
-{"schema":2,"components":[{"type":"wallpaper-branch-template","version":"5.24.6","assetUrl":"https://raw.githubusercontent.com/Vilchaco/kerma-pc-setup/refs/heads/codex/sandbox-integrated-test/assets/wallpaper/base.jpg","sha256":"F8BABCE49AF70EBF218FDBF1C8AAC75F97D7B4AF3DBF02BD55B7C04FE9B0EC18"}]}
+{"schema":2,"components":[{"type":"streamdeck-sandbox-layout","version":"5.24.7","profile":"Sandbox","moves":[{"from":"0,1","to":"0,0"},{"from":"1,1","to":"1,0"},{"from":"2,1","to":"2,0"},{"from":"3,1","to":"3,0"}]}]}
