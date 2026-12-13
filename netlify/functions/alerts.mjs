@@ -13,12 +13,12 @@
 //   - audio de la mesa (setup 5.24+): Mic Dealer borrado, silenciado, sin escucha o sin filtro de ruido,
 //     y la Scarlett desconectada
 import { getStore } from '@netlify/blobs';
-import { storeName, isProduction } from '../shared/environment.mjs';
+import { storeName, isProduction, panelUrl } from '../shared/environment.mjs';
 import { notify } from '../shared/notify.mjs';
 
 export const config = { schedule: '*/5 * * * *' };
 
-const PANEL = 'https://kermasetup.netlify.app/estado';
+const PANEL = panelUrl() + '/estado';
 const OFFLINE_MIN = 15;
 const APP_MIN = 10;
 const BOOT_GRACE_MIN = 3;
