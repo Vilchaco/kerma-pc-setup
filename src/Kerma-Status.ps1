@@ -259,7 +259,7 @@ $watchEvents = @($restarts | ForEach-Object { @{ app = [string]$_.app; at = [str
 
 # ------------------------------------------------------------- scheduled tasks created by the setup
 $tasks = @()
-foreach ($t in @(Get-Safe { Get-ScheduledTask | Where-Object { $_.TaskName -like 'Kerma - *' -or $_.TaskName -like '* Startup' } })) {
+foreach ($t in @(Get-Safe { Get-ScheduledTask | Where-Object { $_.TaskName -like 'Kerma - *' -or $_.TaskName -like '* Startup' -or $_.TaskName -eq 'Datalogic Matrix120 Keyboard Wedge' } })) {
     if (-not $t) { continue }
     $info = Get-Safe { Get-ScheduledTaskInfo -TaskName $t.TaskName -TaskPath $t.TaskPath }
     $tasks += @{
@@ -504,7 +504,7 @@ function Invoke-ConfigBackup([string]$profileDir, [bool]$force) {
             if ($null -ne $bytes) { [void]$entries.Add(@{ Zip = $f.Zip; Bytes = $bytes }) }
         }
         # scheduled tasks of the setup, as XML (Register-ScheduledTask -Xml restores them)
-        foreach ($t in @(Get-Safe { Get-ScheduledTask | Where-Object { $_.TaskName -like 'Kerma - *' -or $_.TaskName -like '* Startup' } })) {
+        foreach ($t in @(Get-Safe { Get-ScheduledTask | Where-Object { $_.TaskName -like 'Kerma - *' -or $_.TaskName -like '* Startup' -or $_.TaskName -eq 'Datalogic Matrix120 Keyboard Wedge' } })) {
             if (-not $t) { continue }
             $xml = Get-Safe { Export-ScheduledTask -TaskName $t.TaskName -TaskPath $t.TaskPath }
             if ($xml) { [void]$entries.Add(@{ Zip = 'tasks/' + ($t.TaskName -replace '[\\/:*?"<>|]', '_') + '.xml'; Bytes = [Text.Encoding]::UTF8.GetBytes([string]$xml) }) }
