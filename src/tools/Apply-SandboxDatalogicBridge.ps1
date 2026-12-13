@@ -32,6 +32,11 @@ function Assert-TrustedReadable([string]$Path, [bool]$Directory) {
         }
     }
 }
+function Test-CommandLineHasPath([string]$CommandLine, [string]$Path) {
+    # The no-console launcher doubles every backslash in the arguments (C:\\Users\\...), so compare with them collapsed.
+    if (-not $CommandLine) { return $false }
+    return $CommandLine.Replace('\\', '\').IndexOf($Path, [StringComparison]::OrdinalIgnoreCase) -ge 0
+}
 function Get-TaskOperatorSid([string]$Identity, [string]$Computer) {
     if ($Identity -match '^S-\d-') { return $Identity }
     if ($Identity -notmatch '\\') { $Identity = "$Computer\$Identity" }
@@ -56,7 +61,7 @@ function Get-NewReadyProcess([string]$LogPath, [long]$Offset, [string]$ScriptPat
         $bridgePid = [int]$match.Groups['pid'].Value
         $process = Get-CimInstance Win32_Process -Filter ('ProcessId = ' + $bridgePid) -ErrorAction SilentlyContinue
         if (-not $process -or $process.ExecutablePath -ine (Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe') -or
-            $process.SessionId -ne $SessionId -or $process.CommandLine -notlike ('*' + $ScriptPath + '*')) { continue }
+            $process.SessionId -ne $SessionId -or -not (Test-CommandLineHasPath $process.CommandLine $ScriptPath)) { continue }
         $owner = Invoke-CimMethod -InputObject $process -MethodName GetOwnerSid -ErrorAction SilentlyContinue
         if (-not $owner -or $owner.ReturnValue -ne 0 -or $owner.Sid -cne $OperatorSid) { continue }
         return [pscustomobject]@{ ProcessId = $bridgePid; Instance = $match.Groups['instance'].Value }
@@ -165,7 +170,7 @@ try {
     } while ($task.State -in @('Running', 'Queued') -and (Get-Date) -lt $deadline)
     if ($task.State -in @('Running', 'Queued')) { throw 'Scanner did not stop cleanly; staged update remains pending.' }
     $scriptProcesses = @(Get-CimInstance Win32_Process -ErrorAction Stop | Where-Object {
-        $_.Name -ieq 'powershell.exe' -and $_.CommandLine -like ('*' + $target + '*')
+        $_.Name -ieq 'powershell.exe' -and (Test-CommandLineHasPath $_.CommandLine $target)
     })
     if ($scriptProcesses.Count) {
         # The bridge is still alive and can keep reading COM3. Leave that instance alone.
