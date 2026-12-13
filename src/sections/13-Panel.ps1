@@ -21,7 +21,7 @@ function Get-StatusConfig($pc) {
         $proc = if ($path -match '\.exe$') { [IO.Path]::GetFileNameWithoutExtension($path) } else { '' }
         $task = if ($a.SelfStarts) { '' } else { "$hostName - $($a.Name) Startup" }
         if ($k -eq 'Scanner') {
-            $scannerTask = Get-ScheduledTask -TaskPath '\\' -TaskName 'Datalogic Matrix120 Keyboard Wedge' -ErrorAction SilentlyContinue
+            $scannerTask = Get-ScheduledTask -TaskPath '\' -TaskName 'Datalogic Matrix120 Keyboard Wedge' -ErrorAction SilentlyContinue
             if ($scannerTask) {
                 $path = [string]$scannerTask.Actions[0].Execute
                 $proc = 'Datalogic-Launcher'
