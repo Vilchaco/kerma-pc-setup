@@ -86,6 +86,37 @@ function Get-PageManifestPath([string]$profileDir) {
     return $page
 }
 
+# La Dealer App debe quedar maximizada y con el foco sobre todas las ventanas (al reabrir Stream Deck lo roba)
+function Set-DealerAppForeground {
+    $deadline = (Get-Date).AddSeconds(45)
+    while ((Get-Date) -lt $deadline -and -not (Get-Process -Name 'StreamDeck' -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne 0 })) { Start-Sleep -Seconds 1 }
+    Start-Sleep -Seconds 4
+    $dealer = Get-Process -Name 'dealer-control' -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne 0 } | Select-Object -First 1
+    if (-not $dealer) { Write-ApplyLog 'Dealer App is not running; focus not restored.'; return }
+    Add-Type -Namespace K -Name W -MemberDefinition @'
+[DllImport("user32.dll")] public static extern bool ShowWindow(System.IntPtr h, int c);
+[DllImport("user32.dll")] public static extern bool SetForegroundWindow(System.IntPtr h);
+[DllImport("user32.dll")] public static extern bool BringWindowToTop(System.IntPtr h);
+[DllImport("user32.dll")] public static extern System.IntPtr GetForegroundWindow();
+[DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(System.IntPtr h, out uint p);
+[DllImport("user32.dll")] public static extern bool AttachThreadInput(uint a, uint b, bool x);
+[DllImport("kernel32.dll")] public static extern uint GetCurrentThreadId();
+[DllImport("user32.dll")] public static extern void keybd_event(byte v, byte s, uint f, System.UIntPtr e);
+'@
+    $h = $dealer.MainWindowHandle
+    $fp = [uint32]0
+    $ft = [K.W]::GetWindowThreadProcessId([K.W]::GetForegroundWindow(), [ref]$fp)
+    $me = [K.W]::GetCurrentThreadId()
+    $at = ($ft -ne 0 -and $ft -ne $me) -and [K.W]::AttachThreadInput($me, $ft, $true)
+    [void][K.W]::BringWindowToTop($h); [void][K.W]::SetForegroundWindow($h)
+    if ($at) { [void][K.W]::AttachThreadInput($me, $ft, $false) }
+    Start-Sleep -Milliseconds 200
+    if ([K.W]::GetForegroundWindow() -ne $h) { [K.W]::keybd_event(0x12, 0, 0, [System.UIntPtr]::Zero); [void][K.W]::SetForegroundWindow($h); [K.W]::keybd_event(0x12, 0, 2, [System.UIntPtr]::Zero) }
+    [void][K.W]::ShowWindow($h, 3)
+    $now = if ([K.W]::GetForegroundWindow() -eq $h) { 'focused' } else { 'could not be focused' }
+    Write-ApplyLog ('Dealer App ' + $now + ' after Stream Deck restart.')
+}
+
 function Invoke-LayoutSync {
     $pcFile = Join-Path $data 'pc.json'
     if (-not (Test-Path -LiteralPath $pcFile -PathType Leaf)) { return }
@@ -169,6 +200,7 @@ function Invoke-LayoutSync {
         throw
     } finally {
         if ($wasRunning -and (Test-Path -LiteralPath $exePath)) { Start-Process -FilePath 'explorer.exe' -ArgumentList ('"' + $exePath + '"') }
+        if ($wasRunning) { try { Set-DealerAppForeground } catch { Write-ApplyLog ('Dealer App focus: ' + $_.Exception.Message) } }
     }
 }
 
