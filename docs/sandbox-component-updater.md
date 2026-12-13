@@ -60,3 +60,17 @@ bash tools/sign-sandbox-branch-wallpaper.sh 5.24.4 /tmp/kerma-pilot-approval
 ~~~
 
 Después copia `approved.json` y `approved.sig` a `updates/sandbox/` y publícalos en la rama de pruebas. Cambiar la imagen en la rama sin volver a firmar no tiene efecto: el hash firmado ya no coincide.
+
+## Cambiar la posición de botones del Stream Deck (perfil Sandbox)
+
+El componente `streamdeck-sandbox-layout` solo lleva datos: el perfil (fijo, `Sandbox`) y una lista de movimientos `col,fila>col,fila` (columnas 0 a 4, filas 0 a 2). No acepta comandos, no cambia la acción ni la imagen de ningún botón, y rechaza movimientos repetidos o encadenados.
+
+El actualizador verifica la firma y deja el cambio en `C:\ProgramData\Kerma\streamdeck\layout.json` (solo escribible por SYSTEM y Administradores) y avisa a la tarea `Kerma - Sandbox Stream Deck`, que corre en la sesión del usuario. Esa tarea edita el perfil ya instalado (`%APPDATA%\Elgato\StreamDeck\ProfilesV3`), así que conserva los enlaces que Setup hizo a los perfiles de cada juego. Es idempotente: si los botones ya están en su sitio no hace nada y no cierra la app. Si hay que cambiar algo, copia el perfil a `%LOCALAPPDATA%\Kerma\streamdeck-backup\<fecha>`, cierra la app de Stream Deck, edita, y la vuelve a abrir si estaba abierta. Si algo falla, restaura la copia. Registro: `%LOCALAPPDATA%\Kerma\streamdeck-apply.log`.
+
+Para firmar desde el Mac (sin movimientos, sube una fila los cuatro iconos de juego):
+
+~~~bash
+bash tools/sign-sandbox-streamdeck-layout.sh 5.24.7 /tmp/kerma-pilot-approval ~/Kerma-Sandbox-Firma/Kerma-Sandbox-Approval.key ~/Kerma-Sandbox-Firma/Kerma-Sandbox-Approval-Mantenimiento.cer
+~~~
+
+Para que Setup y el actualizador no se contradigan, `assets/streamdeck/sandbox.streamDeckProfile` debe llevar la misma disposición que se aprueba.
