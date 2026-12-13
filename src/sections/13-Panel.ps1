@@ -118,6 +118,21 @@ function Install-SandboxComponentUpdater($pc, [string]$dataDir) {
         Copy-Item -LiteralPath (Join-Path $source 'SandboxComponentUpdater.ps1') -Destination (Join-Path $base 'SandboxComponentUpdater.ps1') -Force -ErrorAction Stop
         Copy-Item -LiteralPath (Join-Path $source 'Register-SandboxComponentUpdater.ps1') -Destination (Join-Path $base 'Register-SandboxComponentUpdater.ps1') -Force -ErrorAction Stop
 
+        # Aplicador del fondo (contexto de usuario): carpeta propia, legible por el usuario y
+        # solo escribible por SYSTEM y Administradores (hereda la ACL ya validada de $dataDir).
+        $wallDir = Join-Path $dataDir 'wallpaper'
+        if (-not (Test-Path -LiteralPath $wallDir)) { New-Item -ItemType Directory -Path $wallDir -ErrorAction Stop | Out-Null }
+        if ((Get-Item -LiteralPath $wallDir -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'The wallpaper folder is a reparse point.' }
+        Copy-Item -LiteralPath (Join-Path $source 'Apply-SandboxWallpaper.ps1') -Destination (Join-Path $wallDir 'Apply-SandboxWallpaper.ps1') -Force -ErrorAction Stop
+        Copy-Item -LiteralPath (Join-Path $Root 'sections\12-Fondo.ps1') -Destination (Join-Path $wallDir 'Fondo-Dibujo.ps1') -Force -ErrorAction Stop
+        $fontsDir = Join-Path $wallDir 'fonts'
+        if (-not (Test-Path -LiteralPath $fontsDir)) { New-Item -ItemType Directory -Path $fontsDir -ErrorAction Stop | Out-Null }
+        foreach ($fontName in @('Orbitron-Black.ttf', 'Sora-Regular.ttf')) {
+            Copy-Item -LiteralPath (Join-Path (Get-AssetsDir) ('fonts\' + $fontName)) -Destination (Join-Path $fontsDir $fontName) -Force -ErrorAction Stop
+        }
+        $tagInfo = Get-WallpaperTag $pc
+        $cardName = if ($pc.WallpaperText) { $pc.WallpaperText } else { $pc.Label }
+        ([ordered]@{ name = [string]$cardName; tag = [string]$tagInfo.Text; color = [string]$tagInfo.Color } | ConvertTo-Json -Compress) | Set-Content -LiteralPath (Join-Path $wallDir 'wallpaper-card.json') -Encoding UTF8
         $trustFile = Join-Path $base 'trust.json'
         $certFile = Join-Path $base 'approval.cer'
         if (-not (Test-Path -LiteralPath $trustFile) -or -not (Test-Path -LiteralPath $certFile)) {

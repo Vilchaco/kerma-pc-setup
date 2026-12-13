@@ -86,5 +86,22 @@ $action = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument $actionArg
 $principal = New-ScheduledTaskPrincipal -UserId 'SYSTEM' -LogonType ServiceAccount -RunLevel Highest
 $settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -MultipleInstances IgnoreNew -ExecutionTimeLimit (New-TimeSpan -Minutes 15)
 Register-ScheduledTask -TaskName $taskName -Action $action -Trigger $triggers -Principal $principal -Settings $settings -Force -ErrorAction Stop | Out-Null
+# Fondo de pantalla: tarea en contexto de usuario (lee la plantilla que deja el updater SYSTEM).
+$wallpaperDir = Join-Path $data 'wallpaper'
+$wallpaperScript = Join-Path $wallpaperDir 'Apply-SandboxWallpaper.ps1'
+if (Test-Path -LiteralPath $wallpaperScript -PathType Leaf) {
+    $wallItem = Get-Item -LiteralPath $wallpaperScript -Force
+    if ($wallItem.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'The wallpaper script is a reparse point.' }
+    $userTriggers = @(
+        (New-ScheduledTaskTrigger -AtLogOn),
+        (New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(1) -RepetitionInterval (New-TimeSpan -Hours 1))
+    )
+    $userArgs = '-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "{0}"' -f $wallpaperScript
+    $userAction = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument $userArgs
+    $userPrincipal = New-ScheduledTaskPrincipal -GroupId 'BUILTIN\Users' -RunLevel Limited
+    $userSettings = New-ScheduledTaskSettingsSet -StartWhenAvailable -MultipleInstances IgnoreNew -ExecutionTimeLimit (New-TimeSpan -Minutes 10)
+    Register-ScheduledTask -TaskName 'Kerma - Sandbox Wallpaper' -Action $userAction -Trigger $userTriggers -Principal $userPrincipal -Settings $userSettings -Force -ErrorAction Stop | Out-Null
+    Write-Host 'Sandbox wallpaper task scheduled at logon and hourly (user context).'
+} else { Write-Host 'Wallpaper script not installed yet; run Setup to enable the wallpaper task.' }
 Write-Host ('Approval public key enrolled. Thumbprint: {0}' -f $thumbprint)
 Write-Host 'Approved component checks are scheduled hourly.'
