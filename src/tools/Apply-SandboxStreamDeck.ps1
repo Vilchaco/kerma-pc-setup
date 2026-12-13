@@ -105,7 +105,10 @@ function Set-DealerAppForeground {
 [DllImport("user32.dll")] public static extern void keybd_event(byte v, byte s, uint f, System.UIntPtr e);
 '@
     $focused = $false
-    for ($try = 1; $try -le 6; $try++) {
+    for ($try = 1; $try -le 8; $try++) {
+        # la ventana de Stream Deck (se muestra sola unos segundos despues de abrirse) se minimiza; la app sigue en marcha
+        foreach ($sd in @(Get-Process -Name 'StreamDeck' -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne 0 })) { [void][K.W]::ShowWindow($sd.MainWindowHandle, 6) }
+        Start-Sleep -Milliseconds 500
         $dealer = Get-Process -Name 'dealer-control' -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne 0 } | Select-Object -First 1
         if ($dealer) {
             $h = $dealer.MainWindowHandle
@@ -122,7 +125,7 @@ function Set-DealerAppForeground {
             if ([K.W]::GetForegroundWindow() -ne $h) { [K.W]::keybd_event(0x12, 0, 0, [System.UIntPtr]::Zero); [void][K.W]::SetForegroundWindow($h); [K.W]::keybd_event(0x12, 0, 2, [System.UIntPtr]::Zero) }
             $focused = ([K.W]::GetForegroundWindow() -eq $h)
         }
-        if ($try -lt 6) { Start-Sleep -Seconds 6 }
+        if ($try -lt 8) { Start-Sleep -Seconds 6 }
     }
     $now = if ($focused) { 'focused' } else { 'could not be focused' }
     Write-ApplyLog ('Dealer App ' + $now + ' after Stream Deck restart.')
