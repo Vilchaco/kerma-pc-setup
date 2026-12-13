@@ -133,3 +133,18 @@ El PC confia en un certificado distinto por nivel. Los niveles 2 y 3 deberian fi
 - `tools/add-sandbox-approval-signature.sh`: añade la firma de un admin a un `approved.json` existente sin regenerarlo; el siguiente admin ejecuta el mismo script con su clave.
 
 **Pendiente (fase 2):** keyring firmado por raíz, revocación y caducidad gestionada, niveles N3, auditoría en el panel, comprobación automática commit firmado = commit revisado.
+
+## 10. Especificación H0: manifiesto v3 y resultado
+
+Código de referencia: `netlify/shared/rmm-schema.mjs`; pruebas: `npm test` (`test/rmm-schema.test.mjs`). El agente PowerShell implementará las mismas reglas.
+
+**Manifiesto v3** (bytes firmados; nada se valida antes de verificar las firmas):
+`schema:3`, `id`, `sequence` (entero creciente: el PC rechaza `sequence` ≤ la última aplicada → anti-repetición), `issuedAt`, `expiresAt` (máx. 30 días; caducado = rechazado), `level` (debe coincidir con el nivel calculado de las acciones), `target` (exactamente uno de `pcs` | `group` | `ring`; destino equivocado = se ignora), `actions` (1–10).
+
+**Acción:** `id`, `type`, `runAs` (`system` | `operator`), `params` (solo campos permitidos para ese tipo), `contentSha256` opcional, `dependsOn` opcional (solo acciones anteriores). Todo contenido descargable exige `assetUrl` https + `sha256` firmado, y los assets de `raw.githubusercontent.com` van fijados a un commit de 40 caracteres. Con esto se cierra el punto abierto "misma versión, contenido distinto": la identidad es el hash, no la versión.
+
+**Tipos y nivel:** N1 `wallpaper-template`, `streamdeck-layout`; N2 `status-collector`, `datalogic-bridge`, `software-install`, `software-remove`, `setup-action`; N3 `network-change`, `remote-access-change` (exigen `confirmWithinSeconds`: confirmar o revertir). Un tipo desconocido se rechaza.
+
+**Resultado por acción** (PC → panel): `pc`, `manifestId`, `sequence`, `signers` (huellas que firmaron), y por acción `id`, `status` (`applied` | `unchanged` | `failed` | `rolled-back` | `skipped` | `pending-confirm`), `durationMs`, `appliedSha256`, `message` (≤500). El panel lo guarda como auditoría.
+
+**Siguiente en H0:** endpoints Netlify (cola, resultados, auditoría) sobre este esquema; en el agente, verificar `schema:3` con estas reglas, guardar `lastSequence` por PC y enviar resultados; después, autoactualización A/B.
