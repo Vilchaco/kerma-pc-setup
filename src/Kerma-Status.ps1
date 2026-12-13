@@ -23,6 +23,7 @@ $ErrorActionPreference = 'Continue'
 $ProgressPreference = 'SilentlyContinue'
 [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
 
+$CollectorVersion = '5.24.3'
 $PanelUrl    = 'https://kermasetup.netlify.app/api/status'
 $TimeServers = @('time.cloudflare.com', 'time.windows.com')
 $Here        = $PSScriptRoot
@@ -579,6 +580,7 @@ $status = [ordered]@{
     group          = if ($cfg) { [string]$cfg.group } else { $null }
     hostname       = $env:COMPUTERNAME
     script_version = if ($cfg) { [string]$cfg.script_version } else { $null }
+    collectorVersion = $CollectorVersion
     collected_at   = (Get-Date).ToUniversalTime().ToString('o')
     user           = $user
     windows        = $windows
@@ -613,6 +615,7 @@ if ($Print) {
     Write-Host '===============================================' -ForegroundColor Cyan
     Show (T 'Type / game' 'Tipo / juego')   "$($status.type) $($status.game)"
     Show (T 'Setup version' 'Version setup') $status.script_version
+    Show (T 'Collector version' 'Version colector') $status.collectorVersion
     Show 'Windows'       "$($windows.caption) $($windows.display_version) (build $($windows.build))"
     Show (T 'Booted' 'Encendido')        $(if ($os) { $os.LastBootUpTime } else { '?' })
     Show (T 'Logged on' 'Sesion de')     $(if ($user) { $user } else { T 'nobody' 'nadie' })

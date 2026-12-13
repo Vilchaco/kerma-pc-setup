@@ -2,6 +2,10 @@
 
 Todas las versiones de Kerma PC Setup, de la más reciente a la más antigua. El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y la numeración sigue el [versionado semántico](https://semver.org/lang/es/).
 
+## [5.24.3] - 2026-12-12 - Prueba del colector en Sandbox 01
+
+- El reporte incluye la versión del colector para comprobar su actualización por separado.
+
 ## [5.24.2] - 2026-12-08 - Micro de OBS en el panel, Card Scanner que espera y winget
 
 ### Arreglado

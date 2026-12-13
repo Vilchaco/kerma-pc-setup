@@ -4,7 +4,7 @@ name: Release
 # using the matching section of CHANGELOG.md as the release notes.
 on:
   push:
-    tags: ['v*']
+    tags: ['v*', '!v5.24.3'] # v5.24.3 is published manually for the Sandbox pilot
 
 permissions:
   contents: write
