@@ -68,7 +68,7 @@ try {
     Copy-Item -LiteralPath $PublicCertificatePath -Destination (Join-Path $base 'approval.cer') -Force
     $thumbprint = $cert.Thumbprint
     $trust = [ordered]@{
-        approvalUri = 'https://raw.githubusercontent.com/Vilchaco/kerma-pc-setup/main/updates/sandbox/approved.json'
+        approvalUri = 'https://raw.githubusercontent.com/Vilchaco/kerma-pc-setup/refs/heads/codex/sandbox-integrated-test/updates/sandbox/approved.json'
         certificateThumbprint = $thumbprint
     }
     $trust | ConvertTo-Json -Compress | Set-Content -LiteralPath (Join-Path $base 'trust.json') -Encoding ASCII

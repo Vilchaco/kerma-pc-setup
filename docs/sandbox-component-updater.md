@@ -12,13 +12,15 @@ Export-Certificate -Cert $cert -FilePath .\Kerma-Sandbox-Approval.cer
 $cert.Thumbprint
 ~~~
 
+El actualizador está fijado a la rama de pruebas `codex/sandbox-integrated-test`; solo un manifiesto publicado en esa rama puede aprobar el componente. No se consulta `main`.
+
 Después de instalar Setup en Sandbox 01, copia solo el .cer público al equipo y ejecuta PowerShell como administrador:
 
 ~~~powershell
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File 'C:\ProgramData\Kerma\component-updater\Register-SandboxComponentUpdater.ps1' -PublicCertificatePath 'C:\KermaSetup\Kerma-Sandbox-Approval.cer'
 ~~~
 
-El enrolamiento valida la identidad SBX01, restringe la carpeta del actualizador a SYSTEM y Administradores y registra la tarea Kerma - Sandbox Component Update. La tarea vuelve a comprobar la identidad y los permisos antes de leer la aprobación.
+El enrolamiento valida la identidad SBX01, restringe la carpeta del actualizador a SYSTEM y Administradores y registra la tarea Kerma - Sandbox Component Update. La tarea vuelve a comprobar la identidad y los permisos antes de leer la aprobación. Para migrar una PC ya enrolada, actualiza Setup para que copie las versiones nuevas de `SandboxComponentUpdater.ps1` y `Register-SandboxComponentUpdater.ps1`, conserva el mismo certificado público y vuelve a ejecutar el comando de enrolamiento anterior. El registrador reemplaza `trust.json` con la URL fijada a la rama de pruebas y vuelve a registrar la tarea. No hace falta crear otra clave ni exportar de nuevo el certificado.
 
 ## Aprobar una versión
 
@@ -28,7 +30,7 @@ La publicación estable de una release no autoriza por sí misma el piloto. En e
 .\tools\New-SandboxComponentApproval.ps1 -Version 5.24.3 -CertificateThumbprint '<huella del certificado de firma>'
 ~~~
 
-Revisa updates/sandbox/approved.json y approved.sig y envíalos en un PR separado. El merge del PR publica la aprobación central para la mesa enrolada. El script de firma descarga la release exacta, comprueba que sea estable, valida la versión incluida en el paquete y calcula los SHA-256 del ZIP completo y del recolector. La firma RSA-SHA256 cubre la versión, el asset, ambos hashes y la URL exacta de la release.
+Revisa updates/sandbox/approved.json y approved.sig y publícalos en `codex/sandbox-integrated-test` para la prueba. El push a esa rama publica la aprobación central para la mesa enrolada. El script de firma descarga la release exacta, comprueba que sea estable, valida la versión incluida en el paquete y calcula los SHA-256 del ZIP completo y del recolector. La firma RSA-SHA256 cubre la versión, el asset, ambos hashes y la URL exacta de la release.
 
 El verificador rechaza cualquier firma, huella, URL, identidad, versión o hash que no coincida. Extrae una sola ruta fija del ZIP, valida la sintaxis y ejecuta el modo -Print -NoSend antes de sustituir el archivo. El cambio es atómico y guarda una copia anterior. La versión aplicada se registra después del reemplazo, de modo que la siguiente revisión puede terminar una actualización interrumpida.
 

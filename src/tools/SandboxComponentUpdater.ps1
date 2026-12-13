@@ -66,7 +66,7 @@ try {
     $trust = Get-Content -LiteralPath $trustFile -Raw | ConvertFrom-Json
     $approvalUri = [uri][string]$trust.approvalUri
     if ($approvalUri.Scheme -ne 'https' -or $approvalUri.Host -ne 'raw.githubusercontent.com' -or
-        $approvalUri.AbsolutePath -ne '/Vilchaco/kerma-pc-setup/main/updates/sandbox/approved.json') {
+        $approvalUri.AbsolutePath -ne '/Vilchaco/kerma-pc-setup/refs/heads/codex/sandbox-integrated-test/updates/sandbox/approved.json') {
         Stop-Update 'Approval manifest URL is invalid.'
     }
     $certPath = Join-Path $base 'approval.cer'
