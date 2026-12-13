@@ -70,10 +70,13 @@ function Assert-TrustedPath([string]$path, [bool]$directory) {
     }
 }
 
-# IPv4 principal, igual que Get-PrimaryIPv4 de Comun.ps1 (no se carga esa parte)
+# IPv4 de la salida principal, solo de adaptadores conectados (un cable desconectado conserva su IP fija y su ruta)
 function Get-CurrentIPv4 {
     try {
-        $route = Get-NetRoute -DestinationPrefix '0.0.0.0/0' -ErrorAction Stop | Sort-Object -Property RouteMetric | Select-Object -First 1
+        $up = @(Get-NetAdapter -ErrorAction Stop | Where-Object { $_.Status -eq 'Up' } | ForEach-Object { $_.ifIndex })
+        $route = Get-NetRoute -DestinationPrefix '0.0.0.0/0' -ErrorAction Stop | Where-Object { $up -contains $_.InterfaceIndex } |
+            Sort-Object -Property { $_.RouteMetric + $_.InterfaceMetric } | Select-Object -First 1
+        if (-not $route) { return '' }
         return [string](Get-NetIPAddress -InterfaceIndex $route.InterfaceIndex -AddressFamily IPv4 -ErrorAction Stop | Select-Object -First 1).IPAddress
     } catch { return '' }
 }
