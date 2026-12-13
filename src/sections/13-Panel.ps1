@@ -133,6 +133,12 @@ function Install-SandboxComponentUpdater($pc, [string]$dataDir) {
         $tagInfo = Get-WallpaperTag $pc
         $cardName = if ($pc.WallpaperText) { $pc.WallpaperText } else { $pc.Label }
         ([ordered]@{ name = [string]$cardName; tag = [string]$tagInfo.Text; color = [string]$tagInfo.Color } | ConvertTo-Json -Compress) | Set-Content -LiteralPath (Join-Path $wallDir 'wallpaper-card.json') -Encoding UTF8
+        # Aplicador del Stream Deck (contexto de usuario): misma carpeta protegida que el fondo
+        $sdDir = Join-Path $dataDir 'streamdeck'
+        if (-not (Test-Path -LiteralPath $sdDir)) { New-Item -ItemType Directory -Path $sdDir -ErrorAction Stop | Out-Null }
+        if ((Get-Item -LiteralPath $sdDir -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'The Stream Deck folder is a reparse point.' }
+        Copy-Item -LiteralPath (Join-Path $source 'Apply-SandboxStreamDeck.ps1') -Destination (Join-Path $sdDir 'Apply-SandboxStreamDeck.ps1') -Force -ErrorAction Stop
+
         $trustFile = Join-Path $base 'trust.json'
         $certFile = Join-Path $base 'approval.cer'
         if (-not (Test-Path -LiteralPath $trustFile) -or -not (Test-Path -LiteralPath $certFile)) {

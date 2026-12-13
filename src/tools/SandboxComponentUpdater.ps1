@@ -10,6 +10,7 @@ $data = Join-Path $env:ProgramData 'Kerma'
 $base = Join-Path $data 'component-updater'
 $log = Join-Path $base 'updater.log'
 $stagedDir = Join-Path $data 'wallpaper'
+$streamDeckDir = Join-Path $data 'streamdeck'
 $script:securePathsValidated = $false
 $script:componentMode = $false
 $trustedSids = @('S-1-5-18', 'S-1-5-32-544')
@@ -243,6 +244,45 @@ function Update-WallpaperBranchTemplate([object]$component) {
         if (Test-Path -LiteralPath $stage) { Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction SilentlyContinue }
     }
 }
+function Test-StreamDeckLayoutFields([object]$item) {
+    if (-not (Test-ManifestText $item.version '^[0-9]+\.[0-9]+\.[0-9]+$')) { return $false }
+    if (-not (($item.profile -is [string]) -and ($item.profile -ceq 'Sandbox'))) { return $false }
+    $moves = @($item.moves)
+    if ($moves.Count -lt 1 -or $moves.Count -gt 15) { return $false }
+    $froms = @(); $tos = @()
+    foreach ($move in $moves) {
+        if (-not (Test-ManifestText $move.from '^[0-4],[0-2]\z') -or -not (Test-ManifestText $move.to '^[0-4],[0-2]\z')) { return $false }
+        if ($move.from -ceq $move.to) { return $false }
+        $froms += [string]$move.from; $tos += [string]$move.to
+    }
+    # sin duplicados y sin cadenas: ninguna casilla de destino es origen de otro movimiento
+    if (@($froms | Select-Object -Unique).Count -ne $froms.Count -or @($tos | Select-Object -Unique).Count -ne $tos.Count) { return $false }
+    foreach ($t in $tos) { if ($froms -contains $t) { return $false } }
+    return $true
+}
+function Update-StreamDeckLayout([object]$component) {
+    $file = Join-Path $streamDeckDir 'layout.json'
+    if (-not (Test-Path -LiteralPath $streamDeckDir)) { New-Item -ItemType Directory -Path $streamDeckDir -Force | Out-Null }
+    Assert-SecurePath $streamDeckDir $true
+    $moves = @($component.moves | ForEach-Object { [ordered]@{ from = [string]$_.from; to = [string]$_.to } })
+    $json = ([ordered]@{ version = [string]$component.version; profile = 'Sandbox'; moves = $moves } | ConvertTo-Json -Compress -Depth 5)
+    $bytes = (New-Object Text.UTF8Encoding $false).GetBytes($json)
+    if (Test-Path -LiteralPath $file -PathType Leaf) {
+        if ([Convert]::ToBase64String([IO.File]::ReadAllBytes($file)) -ceq [Convert]::ToBase64String($bytes)) { return }
+    }
+    # El archivo se crea dentro de la carpeta del Stream Deck (legible para el usuario, solo escribible por SYSTEM/Administradores)
+    $temp = Join-Path $streamDeckDir ('layout-' + [guid]::NewGuid() + '.tmp')
+    try {
+        [IO.File]::WriteAllBytes($temp, $bytes)
+        if (Test-Path -LiteralPath $file -PathType Leaf) { [IO.File]::Replace($temp, $file, $null) }
+        else { [IO.File]::Move($temp, $file) }
+    } finally {
+        if (Test-Path -LiteralPath $temp) { Remove-Item -LiteralPath $temp -Force -ErrorAction SilentlyContinue }
+    }
+    Write-UpdateLog ('Staged streamdeck-sandbox-layout {0}' -f $component.version)
+    try { Start-ScheduledTask -TaskName 'Kerma - Sandbox Stream Deck' -ErrorAction Stop }
+    catch { Write-UpdateLog ('Stream Deck task was not started: ' + $_.Exception.Message) }
+}
 function Update-WallpaperTemplate([object]$component) {
     $version = [string]$component.version
     $expectedUrl = 'https://github.com/Vilchaco/kerma-pc-setup/releases/download/v{0}/{1}' -f $version, $component.assetName
@@ -292,10 +332,11 @@ function Update-WallpaperTemplate([object]$component) {
 try {
     Assert-SecurePath $data $true
     Assert-SecurePath $base $true
-    foreach ($protected in @((Join-Path $data 'pc.json'), (Join-Path $data 'Kerma-Status.ps1'), (Join-Path $base 'trust.json'), (Join-Path $base 'approval.cer'), (Join-Path $base 'installed.json'), (Join-Path $base 'installed.json.previous'), (Join-Path $base 'Kerma-Status.ps1.previous'), (Join-Path $base 'approved.json'), (Join-Path $base 'approved.sig'), (Join-Path $base 'updater.log'), (Join-Path $base 'installed-wallpaper.json'), (Join-Path $base 'installed-wallpaper.json.previous'), (Join-Path $stagedDir 'wallpaper-base.jpg'), (Join-Path $stagedDir 'wallpaper-base.jpg.previous'))) {
+    foreach ($protected in @((Join-Path $data 'pc.json'), (Join-Path $data 'Kerma-Status.ps1'), (Join-Path $base 'trust.json'), (Join-Path $base 'approval.cer'), (Join-Path $base 'installed.json'), (Join-Path $base 'installed.json.previous'), (Join-Path $base 'Kerma-Status.ps1.previous'), (Join-Path $base 'approved.json'), (Join-Path $base 'approved.sig'), (Join-Path $base 'updater.log'), (Join-Path $base 'installed-wallpaper.json'), (Join-Path $base 'installed-wallpaper.json.previous'), (Join-Path $stagedDir 'wallpaper-base.jpg'), (Join-Path $stagedDir 'wallpaper-base.jpg.previous'), (Join-Path $streamDeckDir 'layout.json'))) {
         if (Test-Path -LiteralPath $protected) { Assert-SecurePath $protected $false }
     }
     if (Test-Path -LiteralPath $stagedDir) { Assert-SecurePath $stagedDir $true }
+    if (Test-Path -LiteralPath $streamDeckDir) { Assert-SecurePath $streamDeckDir $true }
     $script:securePathsValidated = $true
     $computer = Get-CimInstance -ClassName Win32_ComputerSystem -ErrorAction Stop
     if ($computer.Name -ne 'KG-TBL-SBX-01') { exit 0 }
@@ -348,13 +389,15 @@ try {
         $types = @()
         foreach ($component in $components) {
             $type = [string]$component.type
-            if ($type -cne 'status-collector' -and $type -cne 'wallpaper-template' -and $type -cne 'wallpaper-branch-template') { Stop-Update 'Approval manifest contains an unsupported component type.' }
+            if ($type -cne 'status-collector' -and $type -cne 'wallpaper-template' -and $type -cne 'wallpaper-branch-template' -and $type -cne 'streamdeck-sandbox-layout') { Stop-Update 'Approval manifest contains an unsupported component type.' }
             if ($types -contains $type) { Stop-Update 'Approval manifest contains duplicate component types.' }
             $types += $type
             if ($type -ceq 'status-collector') {
                 if (-not (Test-CollectorFields $component) -or -not (Test-ReleaseUrl $component)) { Stop-Update 'Approval manifest has unsupported fields.' }
             } elseif ($type -ceq 'wallpaper-branch-template') {
                 if (-not (Test-WallpaperBranchFields $component)) { Stop-Update 'Approval manifest has unsupported fields.' }
+            } elseif ($type -ceq 'streamdeck-sandbox-layout') {
+                if (-not (Test-StreamDeckLayoutFields $component)) { Stop-Update 'Approval manifest has unsupported fields.' }
             } else {
                 if (-not (Test-WallpaperFields $component) -or -not (Test-ReleaseUrl $component)) { Stop-Update 'Approval manifest has unsupported fields.' }
             }
@@ -368,6 +411,7 @@ try {
             try {
                 if ($type -ceq 'status-collector') { Update-StatusCollector $component }
                 elseif ($type -ceq 'wallpaper-branch-template') { Update-WallpaperBranchTemplate $component }
+                elseif ($type -ceq 'streamdeck-sandbox-layout') { Update-StreamDeckLayout $component }
                 else { Update-WallpaperTemplate $component }
             } catch {
                 $componentFailed = $true

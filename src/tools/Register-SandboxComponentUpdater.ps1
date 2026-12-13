@@ -104,5 +104,21 @@ if (Test-Path -LiteralPath $wallpaperScript -PathType Leaf) {
     Register-ScheduledTask -TaskName 'Kerma - Sandbox Wallpaper' -Action $userAction -Trigger $userTriggers -Principal $userPrincipal -Settings $userSettings -Force -ErrorAction Stop | Out-Null
     Write-Host 'Sandbox wallpaper task scheduled at logon and hourly (user context).'
 } else { Write-Host 'Wallpaper script not installed yet; run Setup to enable the wallpaper task.' }
+# Stream Deck: tarea en contexto de usuario que aplica los cambios de posicion de botones del perfil Sandbox.
+$streamDeckScript = Join-Path (Join-Path $data 'streamdeck') 'Apply-SandboxStreamDeck.ps1'
+if (Test-Path -LiteralPath $streamDeckScript -PathType Leaf) {
+    $sdItem = Get-Item -LiteralPath $streamDeckScript -Force
+    if ($sdItem.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'The Stream Deck script is a reparse point.' }
+    $sdTriggers = @(
+        (New-ScheduledTaskTrigger -AtLogOn),
+        (New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(2) -RepetitionInterval (New-TimeSpan -Hours 1))
+    )
+    $sdArgs = '--headless powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "{0}"' -f $streamDeckScript
+    $sdAction = New-ScheduledTaskAction -Execute 'conhost.exe' -Argument $sdArgs
+    $sdPrincipal = New-ScheduledTaskPrincipal -GroupId 'BUILTIN\Users' -RunLevel Limited
+    $sdSettings = New-ScheduledTaskSettingsSet -StartWhenAvailable -MultipleInstances IgnoreNew -ExecutionTimeLimit (New-TimeSpan -Minutes 10)
+    Register-ScheduledTask -TaskName 'Kerma - Sandbox Stream Deck' -Action $sdAction -Trigger $sdTriggers -Principal $sdPrincipal -Settings $sdSettings -Force -ErrorAction Stop | Out-Null
+    Write-Host 'Sandbox Stream Deck task scheduled at logon and hourly (user context).'
+} else { Write-Host 'Stream Deck script not installed yet; run Setup or copy it to enable the Stream Deck task.' }
 Write-Host ('Approval public key enrolled. Thumbprint: {0}' -f $thumbprint)
 Write-Host 'Approved component checks are scheduled every 10 minutes.'
