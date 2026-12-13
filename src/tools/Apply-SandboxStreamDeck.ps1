@@ -96,6 +96,7 @@ function Set-DealerAppForeground {
     Add-Type -Namespace K -Name W -MemberDefinition @'
 [DllImport("user32.dll")] public static extern bool ShowWindow(System.IntPtr h, int c);
 [DllImport("user32.dll")] public static extern bool SetForegroundWindow(System.IntPtr h);
+[DllImport("user32.dll")] public static extern bool SetWindowPos(System.IntPtr h, System.IntPtr a, int x, int y, int cx, int cy, uint f);
 [DllImport("user32.dll")] public static extern bool BringWindowToTop(System.IntPtr h);
 [DllImport("user32.dll")] public static extern System.IntPtr GetForegroundWindow();
 [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(System.IntPtr h, out uint p);
@@ -103,17 +104,27 @@ function Set-DealerAppForeground {
 [DllImport("kernel32.dll")] public static extern uint GetCurrentThreadId();
 [DllImport("user32.dll")] public static extern void keybd_event(byte v, byte s, uint f, System.UIntPtr e);
 '@
-    $h = $dealer.MainWindowHandle
-    $fp = [uint32]0
-    $ft = [K.W]::GetWindowThreadProcessId([K.W]::GetForegroundWindow(), [ref]$fp)
-    $me = [K.W]::GetCurrentThreadId()
-    $at = ($ft -ne 0 -and $ft -ne $me) -and [K.W]::AttachThreadInput($me, $ft, $true)
-    [void][K.W]::BringWindowToTop($h); [void][K.W]::SetForegroundWindow($h)
-    if ($at) { [void][K.W]::AttachThreadInput($me, $ft, $false) }
-    Start-Sleep -Milliseconds 200
-    if ([K.W]::GetForegroundWindow() -ne $h) { [K.W]::keybd_event(0x12, 0, 0, [System.UIntPtr]::Zero); [void][K.W]::SetForegroundWindow($h); [K.W]::keybd_event(0x12, 0, 2, [System.UIntPtr]::Zero) }
-    [void][K.W]::ShowWindow($h, 3)
-    $now = if ([K.W]::GetForegroundWindow() -eq $h) { 'focused' } else { 'could not be focused' }
+    $focused = $false
+    for ($try = 1; $try -le 6; $try++) {
+        $dealer = Get-Process -Name 'dealer-control' -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne 0 } | Select-Object -First 1
+        if ($dealer) {
+            $h = $dealer.MainWindowHandle
+            $fp = [uint32]0
+            $ft = [K.W]::GetWindowThreadProcessId([K.W]::GetForegroundWindow(), [ref]$fp)
+            $me = [K.W]::GetCurrentThreadId()
+            $at = ($ft -ne 0 -and $ft -ne $me) -and [K.W]::AttachThreadInput($me, $ft, $true)
+            [void][K.W]::ShowWindow($h, 3)
+            [void][K.W]::SetWindowPos($h, [IntPtr](-1), 0, 0, 0, 0, 0x0003)
+            [void][K.W]::SetWindowPos($h, [IntPtr](-2), 0, 0, 0, 0, 0x0003)
+            [void][K.W]::BringWindowToTop($h); [void][K.W]::SetForegroundWindow($h)
+            if ($at) { [void][K.W]::AttachThreadInput($me, $ft, $false) }
+            Start-Sleep -Milliseconds 300
+            if ([K.W]::GetForegroundWindow() -ne $h) { [K.W]::keybd_event(0x12, 0, 0, [System.UIntPtr]::Zero); [void][K.W]::SetForegroundWindow($h); [K.W]::keybd_event(0x12, 0, 2, [System.UIntPtr]::Zero) }
+            $focused = ([K.W]::GetForegroundWindow() -eq $h)
+        }
+        if ($try -lt 6) { Start-Sleep -Seconds 6 }
+    }
+    $now = if ($focused) { 'focused' } else { 'could not be focused' }
     Write-ApplyLog ('Dealer App ' + $now + ' after Stream Deck restart.')
 }
 
