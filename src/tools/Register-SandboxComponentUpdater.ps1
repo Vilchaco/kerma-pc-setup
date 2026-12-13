@@ -87,7 +87,9 @@ $principal = New-ScheduledTaskPrincipal -UserId 'SYSTEM' -LogonType ServiceAccou
 $settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -MultipleInstances IgnoreNew -ExecutionTimeLimit (New-TimeSpan -Minutes 15)
 Register-ScheduledTask -TaskName $taskName -Action $action -Trigger $triggers -Principal $principal -Settings $settings -Force -ErrorAction Stop | Out-Null
 # Fondo de pantalla: tarea en contexto de usuario (lee la plantilla que deja el updater SYSTEM).
-$operatorSid = (Get-LocalUser -Name 'kg-tbl-sbx-01' -ErrorAction Stop).SID.Value
+$operatorName = 'kg-tbl-sbx-01'
+$operatorSid = (Get-LocalUser -Name $operatorName -ErrorAction Stop).SID.Value
+$operatorAccount = '{0}\{1}' -f $computer.Name, $operatorName
 $systemDirectory = [Environment]::SystemDirectory
 $windowsPowerShell = Join-Path $systemDirectory 'WindowsPowerShell\v1.0\powershell.exe'
 $conhost = Join-Path $systemDirectory 'conhost.exe'
@@ -132,13 +134,13 @@ if (Test-Path -LiteralPath $wallpaperScript -PathType Leaf) {
     Assert-UserTaskPath $wallpaperScript
     Initialize-ApplyReceipt $wallpaperDir
     $userTriggers = @(
-        (New-ScheduledTaskTrigger -AtLogOn -User $operatorSid),
+        (New-ScheduledTaskTrigger -AtLogOn -User $operatorAccount),
         (New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(1) -RepetitionInterval (New-TimeSpan -Hours 1))
     )
     # conhost --headless evita que parpadee una ventana de consola en la sesion del usuario
     $userArgs = '--headless "{0}" -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "{1}" -OperatorSid "{2}"' -f $windowsPowerShell, $wallpaperScript, $operatorSid
     $userAction = New-ScheduledTaskAction -Execute $conhost -Argument $userArgs
-    $userPrincipal = New-ScheduledTaskPrincipal -UserId $operatorSid -LogonType Interactive -RunLevel Limited
+    $userPrincipal = New-ScheduledTaskPrincipal -UserId $operatorAccount -LogonType Interactive -RunLevel Limited
     $userSettings = New-ScheduledTaskSettingsSet -StartWhenAvailable -MultipleInstances IgnoreNew -ExecutionTimeLimit (New-TimeSpan -Minutes 10)
     Register-ScheduledTask -TaskName 'Kerma - Sandbox Wallpaper' -Action $userAction -Trigger $userTriggers -Principal $userPrincipal -Settings $userSettings -Force -ErrorAction Stop | Out-Null
     Write-Host 'Sandbox wallpaper task scheduled at logon and hourly (user context).'
@@ -150,14 +152,14 @@ if (Test-Path -LiteralPath $streamDeckScript -PathType Leaf) {
     Assert-UserTaskPath $streamDeckScript
     Initialize-ApplyReceipt (Split-Path -Parent $streamDeckScript)
     $sdTriggers = @(
-        (New-ScheduledTaskTrigger -AtLogOn -User $operatorSid),
+        (New-ScheduledTaskTrigger -AtLogOn -User $operatorAccount),
         (New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(2) -RepetitionInterval (New-TimeSpan -Hours 1))
     )
     $sdArgs = '--headless "{0}" -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "{1}" -OperatorSid "{2}"' -f $windowsPowerShell, $streamDeckScript, $operatorSid
     $sdAction = New-ScheduledTaskAction -Execute $conhost -Argument $sdArgs
     # Highest: Stream Deck arranca elevado (tarea de arranque) y un proceso Limited no puede cerrarlo.
     # Solo ejecuta un script de ProgramData (escribible solo por SYSTEM/Admins) y un layout firmado.
-    $sdPrincipal = New-ScheduledTaskPrincipal -UserId $operatorSid -LogonType Interactive -RunLevel Highest
+    $sdPrincipal = New-ScheduledTaskPrincipal -UserId $operatorAccount -LogonType Interactive -RunLevel Highest
     $sdSettings = New-ScheduledTaskSettingsSet -StartWhenAvailable -MultipleInstances IgnoreNew -ExecutionTimeLimit (New-TimeSpan -Minutes 10)
     Register-ScheduledTask -TaskName 'Kerma - Sandbox Stream Deck' -Action $sdAction -Trigger $sdTriggers -Principal $sdPrincipal -Settings $sdSettings -Force -ErrorAction Stop | Out-Null
     Write-Host 'Sandbox Stream Deck task scheduled at logon and hourly (user context).'
