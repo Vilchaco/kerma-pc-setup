@@ -50,16 +50,98 @@ function Save-InstalledState([string]$version, [string]$hash) {
         if (Test-Path -LiteralPath $stateTemp) { Remove-Item -LiteralPath $stateTemp -Force -ErrorAction SilentlyContinue }
     }
 }
-function Save-WallpaperState([string]$version, [string]$hash) {
-    $stateFile = Join-Path $base 'installed-wallpaper.json'
-    $stateBackup = Join-Path $base 'installed-wallpaper.json.previous'
-    $stateTemp = Join-Path $base ('installed-wallpaper-' + [guid]::NewGuid() + '.tmp')
+function Read-UserComponentState([string]$path, [string]$component) {
+    if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { return }
+    $state = Get-Content -LiteralPath $path -Raw | ConvertFrom-Json
+    if ($state.component -cne $component -or $state.version -notmatch '^[0-9]+\.[0-9]+\.[0-9]+$' -or
+        $state.sha256 -notmatch '^[A-Fa-f0-9]{64}$' -or
+        ($state.phase -and @('pending', 'applied', 'failed') -notcontains $state.phase)) {
+        Stop-Update ('Invalid persisted state for ' + $component)
+    }
+    return $state
+}
+function Save-UserComponentState([string]$path, [object]$state) {
+    $temp = Join-Path $base ('state-' + [guid]::NewGuid() + '.tmp')
     try {
-        ([ordered]@{ component = 'wallpaper-template'; version = $version; sha256 = $hash; updatedAt = (Get-Date).ToUniversalTime().ToString('o') } | ConvertTo-Json -Compress) | Set-Content -LiteralPath $stateTemp -Encoding ASCII
-        if (Test-Path -LiteralPath $stateFile) { [IO.File]::Replace($stateTemp, $stateFile, $stateBackup) }
-        else { [IO.File]::Move($stateTemp, $stateFile) }
+        $state | ConvertTo-Json -Compress | Set-Content -LiteralPath $temp -Encoding ASCII
+        if (Test-Path -LiteralPath $path -PathType Leaf) { [IO.File]::Replace($temp, $path, [NullString]::Value) }
+        else { [IO.File]::Move($temp, $path) }
     } finally {
-        if (Test-Path -LiteralPath $stateTemp) { Remove-Item -LiteralPath $stateTemp -Force -ErrorAction SilentlyContinue }
+        if (Test-Path -LiteralPath $temp) { Remove-Item -LiteralPath $temp -Force -ErrorAction SilentlyContinue }
+    }
+}
+function Confirm-UserComponentApproval([string]$path, [string]$component, [string]$version, [string]$hash, [object]$previous) {
+    if ($previous) {
+        if ([version]$previous.version -gt [version]$version) { Stop-Update ('Older approval rejected for ' + $component) }
+        if ([version]$previous.version -eq [version]$version) {
+            if ($previous.sha256 -ne $hash) { Stop-Update ('Content changed without a version increase for ' + $component) }
+            if ($previous.phase) { return $previous }
+        }
+    }
+    # Persist the version floor before exposing bytes to the user task.
+    $state = [pscustomobject][ordered]@{ component = $component; version = $version; sha256 = $hash; phase = 'pending'; token = $null }
+    Save-UserComponentState $path $state
+    return $state
+}
+function Request-UserComponentApply([string]$path, [object]$state, [string]$directory, [string]$taskName, [bool]$changed) {
+    $request = Join-Path $directory 'apply-request.json'
+    if (-not $state.PSObject.Properties['token']) { $state | Add-Member -NotePropertyName token -NotePropertyValue $null }
+    $previousRequest = $null
+    if ($state.token -and (Test-Path -LiteralPath $request -PathType Leaf)) {
+        $previousRequest = Get-Content -LiteralPath $request -Raw | ConvertFrom-Json
+    }
+    if ($changed -or -not $previousRequest -or $previousRequest.token -cne $state.token) {
+        $state.phase = 'pending'
+        $state.token = [guid]::NewGuid().ToString()
+        Save-UserComponentState $path $state
+        $temp = Join-Path $directory ('request-' + [guid]::NewGuid() + '.tmp')
+        try {
+            [ordered]@{ version = $state.version; sha256 = $state.sha256; token = $state.token } |
+                ConvertTo-Json -Compress | Set-Content -LiteralPath $temp -Encoding ASCII
+            if (Test-Path -LiteralPath $request) { [IO.File]::Replace($temp, $request, [NullString]::Value) }
+            else { [IO.File]::Move($temp, $request) }
+        } catch {
+            $state.token = $null
+            Save-UserComponentState $path $state
+            throw
+        } finally {
+            Remove-Item -LiteralPath $temp -Force -ErrorAction SilentlyContinue
+        }
+        Write-UpdateLog ('{0} {1}: staged, waiting for operator task.' -f $state.component, $state.version)
+    }
+    if ($state.phase -eq 'applied') { return }
+
+    $task = Get-ScheduledTask -TaskPath '\' -TaskName $taskName -ErrorAction SilentlyContinue
+    if (-not $task -or $task.State -eq 'Disabled') {
+        $state.phase = 'failed'
+        Save-UserComponentState $path $state
+        Stop-Update ('Missing or disabled operator task: ' + $taskName)
+    }
+    if ($task.State -eq 'Running') { return }
+
+    $result = Join-Path $directory 'apply-result.json'
+    # The operator can write status, which is telemetry only and never
+    # authorizes content or an executable. Do not follow a redirected file.
+    if (Test-Path -LiteralPath $result -PathType Leaf) {
+        $item = Get-Item -LiteralPath $result -Force
+        if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { Stop-Update 'Invalid operator receipt path.' }
+        $receipt = $null
+        if ($item.Length -le 1024) {
+            try { $receipt = Get-Content -LiteralPath $result -Raw | ConvertFrom-Json } catch { }
+        }
+        if ($receipt -and $receipt.token -ceq $state.token -and $receipt.version -ceq $state.version -and $receipt.sha256 -eq $state.sha256 -and
+            @('pending', 'applied', 'failed') -ccontains $receipt.phase) {
+            if ($state.phase -ne $receipt.phase) {
+                $state.phase = $receipt.phase
+                Save-UserComponentState $path $state
+                Write-UpdateLog ('{0} {1}: operator task reports {2}.' -f $state.component, $state.version, $state.phase)
+            }
+            if ($state.phase -eq 'applied') { return }
+        }
+    }
+    try { Start-ScheduledTask -TaskPath '\' -TaskName $taskName -ErrorAction Stop }
+    catch {
+        Write-UpdateLog ('{0} {1}: operator task start deferred: {2}' -f $state.component, $state.version, $_.Exception.Message)
     }
 }
 function Test-ManifestText([object]$value, [string]$pattern) {
@@ -183,7 +265,7 @@ function Reset-WallpaperAcl {
         }
     }
 }
-function Publish-WallpaperFile([string]$extracted, [string]$version, [string]$entrySha) {
+function Publish-WallpaperFile([string]$extracted, [string]$entrySha) {
     $stagedFile = Join-Path $stagedDir 'wallpaper-base.jpg'
     $stagedBackup = Join-Path $stagedDir 'wallpaper-base.jpg.previous'
     $extractedHash = (Get-FileHash -LiteralPath $extracted -Algorithm SHA256 -ErrorAction Stop).Hash
@@ -201,36 +283,27 @@ function Publish-WallpaperFile([string]$extracted, [string]$version, [string]$en
     if ($hadPrevious) { [IO.File]::Replace($extracted, $stagedFile, $stagedBackup) }
     else { [IO.File]::Move($extracted, $stagedFile) }
     Reset-WallpaperAcl
-    try {
-        Save-WallpaperState $version $entrySha
-    } catch {
-        if ($hadPrevious) {
-            $rollbackBackup = Join-Path $stagedDir ('rollback-' + [guid]::NewGuid() + '.tmp')
-            try { [IO.File]::Replace($stagedBackup, $stagedFile, $rollbackBackup) }
-            finally { if (Test-Path -LiteralPath $rollbackBackup) { Remove-Item -LiteralPath $rollbackBackup -Force -ErrorAction SilentlyContinue } }
-        } else {
-            Remove-Item -LiteralPath $stagedFile -Force -ErrorAction SilentlyContinue
-        }
-        throw
-    }
-    Write-UpdateLog ('Staged wallpaper-template {0}' -f $version)
-    # Avisa al aplicador de usuario para que no espere a su propio horario. Si nadie ha iniciado sesion,
-    # no pasa nada: la tarea se ejecuta en el siguiente inicio de sesion.
-    try { Start-ScheduledTask -TaskName 'Kerma - Sandbox Wallpaper' -ErrorAction Stop }
-    catch { Write-UpdateLog ('Wallpaper task was not started: ' + $_.Exception.Message) }
 }
-function Update-WallpaperBranchTemplate([object]$component) {
-    $version = [string]$component.version
-    $entrySha = ([string]$component.sha256).ToUpperInvariant()
-    $stateFile = Join-Path $base 'installed-wallpaper.json'
-    $stagedFile = Join-Path $stagedDir 'wallpaper-base.jpg'
+function Confirm-WallpaperApproval([string]$version, [string]$hash) {
     if (-not (Test-Path -LiteralPath $stagedDir)) { New-Item -ItemType Directory -Path $stagedDir -Force | Out-Null }
     Assert-SecurePath $stagedDir $true
-    if (Test-Path -LiteralPath $stateFile -PathType Leaf) {
-        try { $wallState = Get-Content -LiteralPath $stateFile -Raw | ConvertFrom-Json } catch { Stop-Update 'Installed wallpaper state is invalid.' }
-        if ($wallState.component -ne 'wallpaper-template' -or $wallState.sha256 -notmatch '^[A-Fa-f0-9]{64}$') { Stop-Update 'Installed wallpaper state has unsupported fields.' }
-        if (([string]$wallState.sha256).ToUpperInvariant() -eq $entrySha -and (Test-Path -LiteralPath $stagedFile -PathType Leaf) -and
-            ((Get-FileHash -LiteralPath $stagedFile -Algorithm SHA256 -ErrorAction Stop).Hash -eq $entrySha)) { Reset-WallpaperAcl; return }
+    $stateFile = Join-Path $base 'installed-wallpaper.json'
+    $previous = Read-UserComponentState $stateFile 'wallpaper-template'
+    return (Confirm-UserComponentApproval $stateFile 'wallpaper-template' $version $hash $previous)
+}
+function Test-StagedHash([string]$path, [string]$hash) {
+    return ((Test-Path -LiteralPath $path -PathType Leaf) -and
+        ((Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash -eq $hash))
+}
+function Update-WallpaperBranchTemplate([object]$component) {
+    $entrySha = ([string]$component.sha256).ToUpperInvariant()
+    $state = Confirm-WallpaperApproval ([string]$component.version) $entrySha
+    $stateFile = Join-Path $base 'installed-wallpaper.json'
+    $stagedFile = Join-Path $stagedDir 'wallpaper-base.jpg'
+    if (Test-StagedHash $stagedFile $entrySha) {
+        Reset-WallpaperAcl
+        Request-UserComponentApply $stateFile $state $stagedDir 'Kerma - Sandbox Wallpaper' $false
+        return
     }
     $stage = Join-Path $base ('stage-' + [guid]::NewGuid())
     New-Item -ItemType Directory -Path $stage -Force | Out-Null
@@ -239,7 +312,8 @@ function Update-WallpaperBranchTemplate([object]$component) {
         Invoke-WebRequest -Uri ([string]$component.assetUrl) -OutFile $extracted -UseBasicParsing -TimeoutSec 120 -ErrorAction Stop
         $size = (Get-Item -LiteralPath $extracted -ErrorAction Stop).Length
         if ($size -le 0 -or $size -gt 26214400) { Stop-Update 'Wallpaper template size is outside the allowed range.' }
-        Publish-WallpaperFile $extracted $version $entrySha
+        Publish-WallpaperFile $extracted $entrySha
+        Request-UserComponentApply $stateFile $state $stagedDir 'Kerma - Sandbox Wallpaper' $true
     } finally {
         if (Test-Path -LiteralPath $stage) { Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction SilentlyContinue }
     }
@@ -253,6 +327,7 @@ function Test-StreamDeckLayoutFields([object]$item) {
     foreach ($move in $moves) {
         if (-not (Test-ManifestText $move.from '^[0-4],[0-2]\z') -or -not (Test-ManifestText $move.to '^[0-4],[0-2]\z')) { return $false }
         if ($move.from -ceq $move.to) { return $false }
+        if ($move.PSObject.Properties['actionId'] -and -not (Test-ManifestText $move.actionId '^[A-Fa-f0-9]{8}(?:-[A-Fa-f0-9]{4}){3}-[A-Fa-f0-9]{12}\z')) { return $false }
         $froms += [string]$move.from; $tos += [string]$move.to
     }
     # sin duplicados y sin cadenas: ninguna casilla de destino es origen de otro movimiento
@@ -264,11 +339,27 @@ function Update-StreamDeckLayout([object]$component) {
     $file = Join-Path $streamDeckDir 'layout.json'
     if (-not (Test-Path -LiteralPath $streamDeckDir)) { New-Item -ItemType Directory -Path $streamDeckDir -Force | Out-Null }
     Assert-SecurePath $streamDeckDir $true
-    $moves = @($component.moves | ForEach-Object { [ordered]@{ from = [string]$_.from; to = [string]$_.to } })
+    $moves = @($component.moves | ForEach-Object {
+        $move = [ordered]@{ from = [string]$_.from; to = [string]$_.to }
+        if ($_.actionId) { $move.actionId = ([string]$_.actionId).ToLowerInvariant() }
+        $move
+    })
     $json = ([ordered]@{ version = [string]$component.version; profile = 'Sandbox'; moves = $moves } | ConvertTo-Json -Compress -Depth 5)
     $bytes = (New-Object Text.UTF8Encoding $false).GetBytes($json)
-    if (Test-Path -LiteralPath $file -PathType Leaf) {
-        if ([Convert]::ToBase64String([IO.File]::ReadAllBytes($file)) -ceq [Convert]::ToBase64String($bytes)) { return }
+    $sha = [Security.Cryptography.SHA256]::Create()
+    try { $hash = ([BitConverter]::ToString($sha.ComputeHash($bytes))).Replace('-', '') } finally { $sha.Dispose() }
+    $stateFile = Join-Path $base 'installed-streamdeck.json'
+    $previous = Read-UserComponentState $stateFile 'streamdeck-sandbox-layout'
+    if (-not $previous -and (Test-Path -LiteralPath $file -PathType Leaf)) {
+        # Older updaters staged the approved layout without a separate state file.
+        $legacy = Get-Content -LiteralPath $file -Raw | ConvertFrom-Json
+        if (-not (Test-StreamDeckLayoutFields $legacy)) { Stop-Update 'Previous staged Stream Deck layout is invalid.' }
+        $previous = [pscustomobject]@{ version = $legacy.version; sha256 = (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash }
+    }
+    $state = Confirm-UserComponentApproval $stateFile 'streamdeck-sandbox-layout' ([string]$component.version) $hash $previous
+    if (Test-StagedHash $file $hash) {
+        Request-UserComponentApply $stateFile $state $streamDeckDir 'Kerma - Sandbox Stream Deck' $false
+        return
     }
     # El archivo se crea dentro de la carpeta del Stream Deck (legible para el usuario, solo escribible por SYSTEM/Administradores)
     $temp = Join-Path $streamDeckDir ('layout-' + [guid]::NewGuid() + '.tmp')
@@ -279,26 +370,20 @@ function Update-StreamDeckLayout([object]$component) {
     } finally {
         if (Test-Path -LiteralPath $temp) { Remove-Item -LiteralPath $temp -Force -ErrorAction SilentlyContinue }
     }
-    Write-UpdateLog ('Staged streamdeck-sandbox-layout {0}' -f $component.version)
-    try { Start-ScheduledTask -TaskName 'Kerma - Sandbox Stream Deck' -ErrorAction Stop }
-    catch { Write-UpdateLog ('Stream Deck task was not started: ' + $_.Exception.Message) }
+    Request-UserComponentApply $stateFile $state $streamDeckDir 'Kerma - Sandbox Stream Deck' $true
 }
 function Update-WallpaperTemplate([object]$component) {
     $version = [string]$component.version
     $expectedUrl = 'https://github.com/Vilchaco/kerma-pc-setup/releases/download/v{0}/{1}' -f $version, $component.assetName
     $entryName = 'Kerma_PC_Setup/assets/wallpaper/base.jpg'
     $entrySha = ([string]$component.entrySha256).ToUpperInvariant()
+    $state = Confirm-WallpaperApproval $version $entrySha
     $stateFile = Join-Path $base 'installed-wallpaper.json'
     $stagedFile = Join-Path $stagedDir 'wallpaper-base.jpg'
-    $stagedBackup = Join-Path $stagedDir 'wallpaper-base.jpg.previous'
-    if (-not (Test-Path -LiteralPath $stagedDir)) { New-Item -ItemType Directory -Path $stagedDir -Force | Out-Null }
-    Assert-SecurePath $stagedDir $true
-
-    if (Test-Path -LiteralPath $stateFile -PathType Leaf) {
-        try { $wallState = Get-Content -LiteralPath $stateFile -Raw | ConvertFrom-Json } catch { Stop-Update 'Installed wallpaper state is invalid.' }
-        if ($wallState.component -ne 'wallpaper-template' -or $wallState.sha256 -notmatch '^[A-Fa-f0-9]{64}$') { Stop-Update 'Installed wallpaper state has unsupported fields.' }
-        if (([string]$wallState.sha256).ToUpperInvariant() -eq $entrySha -and (Test-Path -LiteralPath $stagedFile -PathType Leaf) -and
-            ((Get-FileHash -LiteralPath $stagedFile -Algorithm SHA256 -ErrorAction Stop).Hash -eq $entrySha)) { Reset-WallpaperAcl; return }
+    if (Test-StagedHash $stagedFile $entrySha) {
+        Reset-WallpaperAcl
+        Request-UserComponentApply $stateFile $state $stagedDir 'Kerma - Sandbox Wallpaper' $false
+        return
     }
 
     $stage = Join-Path $base ('stage-' + [guid]::NewGuid())
@@ -323,7 +408,8 @@ function Update-WallpaperTemplate([object]$component) {
             } finally { $stream.Dispose() }
         } finally { $archive.Dispose() }
 
-        Publish-WallpaperFile $extracted $version $entrySha
+        Publish-WallpaperFile $extracted $entrySha
+        Request-UserComponentApply $stateFile $state $stagedDir 'Kerma - Sandbox Wallpaper' $true
     } finally {
         if (Test-Path -LiteralPath $stage) { Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction SilentlyContinue }
     }
@@ -332,7 +418,7 @@ function Update-WallpaperTemplate([object]$component) {
 try {
     Assert-SecurePath $data $true
     Assert-SecurePath $base $true
-    foreach ($protected in @((Join-Path $data 'pc.json'), (Join-Path $data 'Kerma-Status.ps1'), (Join-Path $base 'trust.json'), (Join-Path $base 'approval.cer'), (Join-Path $base 'installed.json'), (Join-Path $base 'installed.json.previous'), (Join-Path $base 'Kerma-Status.ps1.previous'), (Join-Path $base 'approved.json'), (Join-Path $base 'approved.sig'), (Join-Path $base 'updater.log'), (Join-Path $base 'installed-wallpaper.json'), (Join-Path $base 'installed-wallpaper.json.previous'), (Join-Path $stagedDir 'wallpaper-base.jpg'), (Join-Path $stagedDir 'wallpaper-base.jpg.previous'), (Join-Path $streamDeckDir 'layout.json'))) {
+    foreach ($protected in @((Join-Path $data 'pc.json'), (Join-Path $data 'Kerma-Status.ps1'), (Join-Path $base 'trust.json'), (Join-Path $base 'approval.cer'), (Join-Path $base 'installed.json'), (Join-Path $base 'installed.json.previous'), (Join-Path $base 'Kerma-Status.ps1.previous'), (Join-Path $base 'approved.json'), (Join-Path $base 'approved.sig'), (Join-Path $base 'updater.log'), (Join-Path $base 'installed-wallpaper.json'), (Join-Path $base 'installed-wallpaper.json.previous'), (Join-Path $base 'installed-streamdeck.json'), (Join-Path $stagedDir 'apply-request.json'), (Join-Path $streamDeckDir 'apply-request.json'), (Join-Path $stagedDir 'wallpaper-base.jpg'), (Join-Path $stagedDir 'wallpaper-base.jpg.previous'), (Join-Path $streamDeckDir 'layout.json'))) {
         if (Test-Path -LiteralPath $protected) { Assert-SecurePath $protected $false }
     }
     if (Test-Path -LiteralPath $stagedDir) { Assert-SecurePath $stagedDir $true }
@@ -390,8 +476,9 @@ try {
         foreach ($component in $components) {
             $type = [string]$component.type
             if ($type -cne 'status-collector' -and $type -cne 'wallpaper-template' -and $type -cne 'wallpaper-branch-template' -and $type -cne 'streamdeck-sandbox-layout') { Stop-Update 'Approval manifest contains an unsupported component type.' }
-            if ($types -contains $type) { Stop-Update 'Approval manifest contains duplicate component types.' }
-            $types += $type
+            $logicalType = if ($type -ceq 'wallpaper-branch-template') { 'wallpaper-template' } else { $type }
+            if ($types -contains $logicalType) { Stop-Update 'Approval manifest contains duplicate component types.' }
+            $types += $logicalType
             if ($type -ceq 'status-collector') {
                 if (-not (Test-CollectorFields $component) -or -not (Test-ReleaseUrl $component)) { Stop-Update 'Approval manifest has unsupported fields.' }
             } elseif ($type -ceq 'wallpaper-branch-template') {

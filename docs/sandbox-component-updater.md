@@ -74,3 +74,13 @@ bash tools/sign-sandbox-streamdeck-layout.sh 5.24.7 /tmp/kerma-pilot-approval ~/
 ~~~
 
 Para que Setup y el actualizador no se contradigan, `assets/streamdeck/sandbox.streamDeckProfile` debe llevar la misma disposición que se aprueba.
+
+### Estado y recuperación de los componentes de escritorio
+
+`installed-wallpaper.json` y `installed-streamdeck.json` conservan la última versión aprobada y su SHA-256. Los dos orígenes del fondo comparten este registro. Para volver a un fondo o a una distribución anterior, firma el contenido con una versión superior. Una aprobación antigua o el mismo número con contenido distinto se rechazan.
+
+Para migrar Sandbox 01, actualiza juntos los dos scripts de `component-updater` y los aplicadores de `wallpaper` y `streamdeck`; conserva los certificados, el contenido staged y los registros existentes. Vuelve a ejecutar el registrador con el mismo `.cer` público antes de iniciar el actualizador. El registro vincula ambas tareas a la cuenta local `kg-tbl-sbx-01`. La tarea de Stream Deck conserva ejecución elevada para poder cerrar su instancia elevada en esa misma sesión. Verifica que Stream Deck se ejecuta desde `C:\Program Files\Elgato\StreamDeck\StreamDeck.exe`.
+
+El registro de cada componente de escritorio muestra `pending` al dejar el cambio en espera, `applied` al leer una confirmación del aplicador para esa versión y hash, o `failed` si el aplicador informa un fallo o la tarea está ausente o deshabilitada. El actualizador reintenta una entrega pendiente aunque la aprobación no cambie. Si no hay sesión iniciada, la tarea puede aplicar el cambio en el siguiente inicio de sesión. Los registros del aplicador permanecen en `%LOCALAPPDATA%\Kerma`.
+
+El aplicador de Stream Deck toma la única página de menú declarada en el perfil Sandbox y comprueba la identidad de la acción antes de moverla. En el firmador puedes indicar el ID de una acción con `origen>destino@ActionID`. Inclúyelo cuando la acción ya esté en el destino y el nuevo aplicador aún no haya registrado ese movimiento. Si faltan ambos botones o el destino contiene otra acción, el aplicador falla sin editar el perfil.

@@ -15,11 +15,10 @@
 #    fonts\Sora-Regular.ttf
 #    wallpaper-card.json       {"name": "...", "tag": "...", "color": "#RRGGBB"}
 #
-#  Nunca falla ruidosamente: todo lo que pasa va a
-#  %LOCALAPPDATA%\Kerma\wallpaper-apply.log y el script sale con codigo 0.
+#  Exit 0 applied/already applied, 2 pending, 1 failed. See wallpaper-apply.log.
 # =====================================================================
 [CmdletBinding()]
-param()
+param([Parameter(Mandatory)][string]$OperatorSid)
 
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
@@ -32,6 +31,7 @@ $localDir = Join-Path $env:LOCALAPPDATA 'Kerma'
 $log      = Join-Path $localDir 'wallpaper-apply.log'
 $hashFile = Join-Path $localDir 'wallpaper-applied.sha256'
 $out      = Join-Path $localDir 'wallpaper.jpg'
+$script:request = $null
 $script:writeRights = [Security.AccessControl.FileSystemRights]::WriteData -bor [Security.AccessControl.FileSystemRights]::AppendData -bor [Security.AccessControl.FileSystemRights]::WriteAttributes -bor [Security.AccessControl.FileSystemRights]::WriteExtendedAttributes -bor [Security.AccessControl.FileSystemRights]::CreateFiles -bor [Security.AccessControl.FileSystemRights]::CreateDirectories -bor [Security.AccessControl.FileSystemRights]::Delete -bor [Security.AccessControl.FileSystemRights]::DeleteSubdirectoriesAndFiles -bor [Security.AccessControl.FileSystemRights]::ChangePermissions -bor [Security.AccessControl.FileSystemRights]::TakeOwnership
 $script:trustedSids = @('S-1-5-18', 'S-1-5-32-544')
 try { $script:trustedSids += @(Get-LocalGroupMember -SID 'S-1-5-32-544' -ErrorAction Stop | ForEach-Object { $_.SID.Value }) } catch { }
@@ -42,14 +42,6 @@ function Write-ApplyLog([string]$message) {
         Add-Content -LiteralPath $log -Value ('{0:u} {1}' -f (Get-Date), $message) -Encoding UTF8
     } catch { }
 }
-
-# Dibujo: 12-Fondo.ps1 solo tiene funciones (ni variables ni llamadas sueltas),
-# asi que cargarlo con dot-source no ejecuta nada. Debe ir a nivel de script.
-try {
-    $draw = Join-Path $PSScriptRoot 'Fondo-Dibujo.ps1'
-    if (Test-Path -LiteralPath $draw -PathType Leaf) { . $draw }
-    else { Write-ApplyLog 'Fondo-Dibujo.ps1 is missing next to the script; wallpaper not applied.' }
-} catch { Write-ApplyLog ('Could not load the drawing code: ' + $_.Exception.Message) }
 
 # Get-WallpaperFonts busca las fuentes en (Get-AssetsDir)\fonts. En el PC no hay
 # carpeta assets del repositorio: las fuentes van en wallpaper\fonts.
@@ -81,14 +73,40 @@ function Get-CurrentIPv4 {
     } catch { return '' }
 }
 
+function Read-ApplyRequest([string]$directory) {
+    $requestFile = Join-Path $directory 'apply-request.json'
+    if (-not (Test-Path -LiteralPath $requestFile -PathType Leaf)) { return }
+    Assert-TrustedPath $requestFile $false
+    $request = Get-Content -LiteralPath $requestFile -Raw | ConvertFrom-Json
+    if ($request.version -notmatch '^[0-9]+\.[0-9]+\.[0-9]+$' -or $request.sha256 -notmatch '^[A-Fa-f0-9]{64}$' -or
+        $request.token -notmatch '^[A-Fa-f0-9]{8}(?:-[A-Fa-f0-9]{4}){3}-[A-Fa-f0-9]{12}\z') {
+        throw 'Invalid operator apply request.'
+    }
+    return $request
+}
+function Write-ApplyReceipt([string]$directory, [int]$code) {
+    if (-not $script:request) { return }
+    $receipt = Join-Path $directory 'apply-result.json'
+    $item = Get-Item -LiteralPath $receipt -Force
+    if ($item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw 'Invalid operator receipt path.' }
+    $phase = if ($code -eq 0) { 'applied' } elseif ($code -eq 2) { 'pending' } else { 'failed' }
+    $json = [ordered]@{ version = $script:request.version; sha256 = $script:request.sha256; token = $script:request.token; phase = $phase } |
+        ConvertTo-Json -Compress
+    [IO.File]::WriteAllText($receipt, $json, [Text.Encoding]::ASCII)
+}
 function Invoke-WallpaperSync {
+    $current = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+    if ($env:COMPUTERNAME -ne 'KG-TBL-SBX-01' -or $current -ne $OperatorSid -or (Get-Process -Id $PID).SessionId -le 0) {
+        throw 'Wallpaper must run in the Sandbox operator session.'
+    }
     $pcFile = Join-Path $data 'pc.json'
-    if (-not (Test-Path -LiteralPath $pcFile -PathType Leaf)) { return }
+    Assert-TrustedPath $data $true
+    Assert-TrustedPath $pcFile $false
     $pc = Get-Content -LiteralPath $pcFile -Raw | ConvertFrom-Json
-    if ([string]$pc.key -ne 'SBX01') { return }
-    if (-not (Test-Path -LiteralPath $staged -PathType Leaf)) { return }   # el updater todavia no dejo la plantilla
-
+    if ($pc.key -cne 'SBX01' -or $pc.game -cne 'sandbox' -or $pc.profile -cne 'Table') { throw 'Sandbox identity is invalid.' }
     Assert-TrustedPath $base $true
+    $script:request = Read-ApplyRequest $base
+    if (-not $script:request -or -not (Test-Path -LiteralPath $staged -PathType Leaf)) { return 2 }
     Assert-TrustedPath $staged $false
 
     New-Item -ItemType Directory -Path $localDir -Force | Out-Null
@@ -98,19 +116,24 @@ function Invoke-WallpaperSync {
         # Se trabaja con una copia: SYSTEM puede reemplazar el original en medio
         Copy-Item -LiteralPath $staged -Destination $work -Force
         $hash = (Get-FileHash -LiteralPath $work -Algorithm SHA256).Hash
+        if ($hash -ne $script:request.sha256) { return 2 }
         $saved = ''
         if (Test-Path -LiteralPath $hashFile -PathType Leaf) { $saved = ([IO.File]::ReadAllText($hashFile)).Trim() }
-        if ($saved -eq $hash) { return }
+        if ($saved -eq $hash -and (Test-Path -LiteralPath $out -PathType Leaf)) { return 0 }
 
         Add-Type -AssemblyName System.Drawing
         $img = [System.Drawing.Image]::FromFile($work)
         $img.Dispose()
 
+        $fonts = Join-Path $base 'fonts'
+        Assert-TrustedPath $fonts $true
         foreach ($f in @('Orbitron-Black.ttf', 'Sora-Regular.ttf')) {
-            if (-not (Test-Path -LiteralPath (Join-Path $base ('fonts\' + $f)) -PathType Leaf)) { throw ('Missing font: ' + $f) }
+            Assert-TrustedPath (Join-Path $fonts $f) $false
         }
-        if (-not (Get-Command New-KermaWallpaper -ErrorAction SilentlyContinue)) { throw 'Drawing code is not loaded.' }
-        if (-not (Test-Path -LiteralPath $cardFile -PathType Leaf)) { throw 'wallpaper-card.json is missing.' }
+        $draw = Join-Path $base 'Fondo-Dibujo.ps1'
+        Assert-TrustedPath $draw $false
+        Assert-TrustedPath $cardFile $false
+        . $draw
         $card = Get-Content -LiteralPath $cardFile -Raw | ConvertFrom-Json
         $name = [string]$card.name
         if (-not $name) { $name = [string]$pc.label }
@@ -118,7 +141,7 @@ function Invoke-WallpaperSync {
         $color = [string]$card.color
         if ($color -notmatch '^#[0-9A-Fa-f]{6}$') { $color = '#EA7F2B' }
         $ip = Get-CurrentIPv4
-        if (-not $ip) { throw 'No IPv4 yet (network not up); the next run retries.' }
+        if (-not $ip) { Write-ApplyLog 'No IPv4 yet; the next run retries.'; return 2 }
 
         New-KermaWallpaper $work $name $tag $color $ip $env:COMPUTERNAME $rendered
         Move-Item -LiteralPath $rendered -Destination $out -Force
@@ -142,14 +165,19 @@ public static class KermaWallpaperApi {
         # Solo se guarda el hash cuando ya esta aplicado: si algo falla, se reintenta
         Set-Content -LiteralPath $hashFile -Value $hash -Encoding ASCII
         Write-ApplyLog ('Wallpaper applied: name={0} ip={1} host={2} template={3}' -f $name, $ip, $env:COMPUTERNAME, $hash.Substring(0, 12))
+        return 0
     } finally {
         foreach ($p in @($work, $rendered)) { if (Test-Path -LiteralPath $p) { Remove-Item -LiteralPath $p -Force -ErrorAction SilentlyContinue } }
     }
 }
 
 try {
-    Invoke-WallpaperSync
+    $code = Invoke-WallpaperSync
+    Write-ApplyReceipt $base $code
+    exit $code
 } catch {
     Write-ApplyLog ('Wallpaper not applied: ' + $_.Exception.Message)
+    try { Write-ApplyReceipt $base 1 } catch { }
+    [Console]::Error.WriteLine($_.Exception.Message)
+    exit 1
 }
-exit 0

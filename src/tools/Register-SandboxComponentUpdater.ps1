@@ -87,19 +87,58 @@ $principal = New-ScheduledTaskPrincipal -UserId 'SYSTEM' -LogonType ServiceAccou
 $settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -MultipleInstances IgnoreNew -ExecutionTimeLimit (New-TimeSpan -Minutes 15)
 Register-ScheduledTask -TaskName $taskName -Action $action -Trigger $triggers -Principal $principal -Settings $settings -Force -ErrorAction Stop | Out-Null
 # Fondo de pantalla: tarea en contexto de usuario (lee la plantilla que deja el updater SYSTEM).
+$operatorSid = (Get-LocalUser -Name 'kg-tbl-sbx-01' -ErrorAction Stop).SID.Value
+$systemDirectory = [Environment]::SystemDirectory
+$windowsPowerShell = Join-Path $systemDirectory 'WindowsPowerShell\v1.0\powershell.exe'
+$conhost = Join-Path $systemDirectory 'conhost.exe'
+function Assert-UserTaskPath([string]$path) {
+    $item = Get-Item -LiteralPath $path -Force
+    if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw ('User task path is a reparse point: ' + $path) }
+    $acl = Get-Acl -LiteralPath $path
+    $owner = (New-Object Security.Principal.NTAccount($acl.Owner)).Translate([Security.Principal.SecurityIdentifier]).Value
+    if ($trustedSids -notcontains $owner) { throw ('Untrusted owner on user task path: ' + $path) }
+    foreach ($rule in $acl.Access) {
+        if ($rule.AccessControlType -ne [Security.AccessControl.AccessControlType]::Allow) { continue }
+        $sid = $rule.IdentityReference.Translate([Security.Principal.SecurityIdentifier]).Value
+        if ($trustedSids -notcontains $sid -and ([Security.AccessControl.FileSystemRights]$rule.FileSystemRights -band $writeRights)) {
+            throw ('Untrusted write access on user task path: ' + $path)
+        }
+    }
+}
+# The operator can write an acknowledgement to this fixed file only. The
+# parent stays admin-owned, so the task cannot redirect the SYSTEM reader.
+function Initialize-ApplyReceipt([string]$directory) {
+    $receipt = Join-Path $directory 'apply-result.json'
+    if (Test-Path -LiteralPath $receipt) {
+        $item = Get-Item -LiteralPath $receipt -Force
+        if ($item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw 'Invalid operator receipt path.' }
+    } else {
+        [IO.File]::WriteAllText($receipt, '{}')
+    }
+    $acl = New-Object Security.AccessControl.FileSecurity
+    $acl.SetOwner($administrators)
+    $acl.SetAccessRuleProtection($true, $false)
+    foreach ($sid in @($system, $administrators)) {
+        $acl.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule($sid, 'FullControl', 'Allow')))
+    }
+    $operator = New-Object Security.Principal.SecurityIdentifier($operatorSid)
+    $acl.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule($operator, 'Read,Write,Synchronize', 'Allow')))
+    Set-Acl -LiteralPath $receipt -AclObject $acl
+}
 $wallpaperDir = Join-Path $data 'wallpaper'
 $wallpaperScript = Join-Path $wallpaperDir 'Apply-SandboxWallpaper.ps1'
 if (Test-Path -LiteralPath $wallpaperScript -PathType Leaf) {
-    $wallItem = Get-Item -LiteralPath $wallpaperScript -Force
-    if ($wallItem.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'The wallpaper script is a reparse point.' }
+    Assert-UserTaskPath $wallpaperDir
+    Assert-UserTaskPath $wallpaperScript
+    Initialize-ApplyReceipt $wallpaperDir
     $userTriggers = @(
-        (New-ScheduledTaskTrigger -AtLogOn),
+        (New-ScheduledTaskTrigger -AtLogOn -User $operatorSid),
         (New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(1) -RepetitionInterval (New-TimeSpan -Hours 1))
     )
     # conhost --headless evita que parpadee una ventana de consola en la sesion del usuario
-    $userArgs = '--headless powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "{0}"' -f $wallpaperScript
-    $userAction = New-ScheduledTaskAction -Execute 'conhost.exe' -Argument $userArgs
-    $userPrincipal = New-ScheduledTaskPrincipal -GroupId 'BUILTIN\Users' -RunLevel Limited
+    $userArgs = '--headless "{0}" -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "{1}" -OperatorSid "{2}"' -f $windowsPowerShell, $wallpaperScript, $operatorSid
+    $userAction = New-ScheduledTaskAction -Execute $conhost -Argument $userArgs
+    $userPrincipal = New-ScheduledTaskPrincipal -UserId $operatorSid -LogonType Interactive -RunLevel Limited
     $userSettings = New-ScheduledTaskSettingsSet -StartWhenAvailable -MultipleInstances IgnoreNew -ExecutionTimeLimit (New-TimeSpan -Minutes 10)
     Register-ScheduledTask -TaskName 'Kerma - Sandbox Wallpaper' -Action $userAction -Trigger $userTriggers -Principal $userPrincipal -Settings $userSettings -Force -ErrorAction Stop | Out-Null
     Write-Host 'Sandbox wallpaper task scheduled at logon and hourly (user context).'
@@ -107,17 +146,18 @@ if (Test-Path -LiteralPath $wallpaperScript -PathType Leaf) {
 # Stream Deck: tarea en contexto de usuario que aplica los cambios de posicion de botones del perfil Sandbox.
 $streamDeckScript = Join-Path (Join-Path $data 'streamdeck') 'Apply-SandboxStreamDeck.ps1'
 if (Test-Path -LiteralPath $streamDeckScript -PathType Leaf) {
-    $sdItem = Get-Item -LiteralPath $streamDeckScript -Force
-    if ($sdItem.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'The Stream Deck script is a reparse point.' }
+    Assert-UserTaskPath (Split-Path -Parent $streamDeckScript)
+    Assert-UserTaskPath $streamDeckScript
+    Initialize-ApplyReceipt (Split-Path -Parent $streamDeckScript)
     $sdTriggers = @(
-        (New-ScheduledTaskTrigger -AtLogOn),
+        (New-ScheduledTaskTrigger -AtLogOn -User $operatorSid),
         (New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(2) -RepetitionInterval (New-TimeSpan -Hours 1))
     )
-    $sdArgs = '--headless powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "{0}"' -f $streamDeckScript
-    $sdAction = New-ScheduledTaskAction -Execute 'conhost.exe' -Argument $sdArgs
+    $sdArgs = '--headless "{0}" -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "{1}" -OperatorSid "{2}"' -f $windowsPowerShell, $streamDeckScript, $operatorSid
+    $sdAction = New-ScheduledTaskAction -Execute $conhost -Argument $sdArgs
     # Highest: Stream Deck arranca elevado (tarea de arranque) y un proceso Limited no puede cerrarlo.
     # Solo ejecuta un script de ProgramData (escribible solo por SYSTEM/Admins) y un layout firmado.
-    $sdPrincipal = New-ScheduledTaskPrincipal -GroupId 'BUILTIN\Users' -RunLevel Highest
+    $sdPrincipal = New-ScheduledTaskPrincipal -UserId $operatorSid -LogonType Interactive -RunLevel Highest
     $sdSettings = New-ScheduledTaskSettingsSet -StartWhenAvailable -MultipleInstances IgnoreNew -ExecutionTimeLimit (New-TimeSpan -Minutes 10)
     Register-ScheduledTask -TaskName 'Kerma - Sandbox Stream Deck' -Action $sdAction -Trigger $sdTriggers -Principal $sdPrincipal -Settings $sdSettings -Force -ErrorAction Stop | Out-Null
     Write-Host 'Sandbox Stream Deck task scheduled at logon and hourly (user context).'

@@ -1,5 +1,8 @@
-﻿[CmdletBinding()]
-param([switch]$SetPassword)
+﻿[CmdletBinding(DefaultParameterSetName = 'Clean')]
+param(
+    [Parameter(Mandatory, ParameterSetName = 'SetPassword')][switch]$SetPassword,
+    [Parameter(Mandatory, ParameterSetName = 'Preview')][switch]$Preview
+)
 
 $ErrorActionPreference = 'Stop'
 $cleanRoot = Join-Path $env:ProgramData 'Kerma\clean'
@@ -245,7 +248,7 @@ function Get-CleanTask([string]$name, [string]$expectedFragment) {
     $fileArgument = '(?i)(?:^|\s)-File\s+"?' + $escaped + '"?(?=\s|$)'
     $isScriptAction = ([IO.Path]::GetFileName($execute) -ieq 'powershell.exe') -and ($arguments -match $fileArgument)
     $isDirectAction = $execute -ieq $expected
-    $isEncodedStartupAction = ($execute -ieq 'conhost.exe' -or [IO.Path]::GetFileName($execute) -ieq 'cmd.exe') -and ($arguments -match $pathToken)
+    $isEncodedStartupAction = ([IO.Path]::GetFileName($execute) -ieq 'conhost.exe' -or [IO.Path]::GetFileName($execute) -ieq 'cmd.exe') -and ($arguments -match $pathToken)
     if (-not ($isScriptAction -or $isDirectAction -or $isEncodedStartupAction)) { return $null }
     return $task
 }
@@ -297,6 +300,8 @@ function Get-CleanPlan {
                 @{ Name='CPU temperature provider and LibreHardwareMonitor'; Path='C:\Program Files\Kerma-LibreHardwareMonitor-0.9.6'; Type='Directory'; Marker='LibreHardwareMonitorLib.dll' },
         @{ Name='Datalogic scanner bridge'; Path=(Join-Path $env:LOCALAPPDATA 'Kerma\Datalogic v2'); Type='Directory' },
         @{ Name='Kerma Remote'; Path=(Join-Path $env:ProgramData 'Kerma\remote'); Type='Directory' },
+        @{ Name='Sandbox wallpaper staging'; Path=(Join-Path $env:ProgramData 'Kerma\wallpaper'); Type='Directory' },
+        @{ Name='Sandbox Stream Deck staging'; Path=(Join-Path $env:ProgramData 'Kerma\streamdeck'); Type='Directory' },
         @{ Name='Sandbox component updater'; Path=(Join-Path $env:ProgramData 'Kerma\component-updater'); Type='Directory' },
         @{ Name='Scarlett agent'; Path='C:\ProgramData\KermaGames\ScarlettReset'; Type='Directory'; Marker='Kerma-ScarlettAgent.ps1' }
     )
@@ -325,6 +330,8 @@ function Get-CleanPlan {
         @{ Name='Kerma - Time Sync'; Fragment=(Join-Path $env:ProgramData 'Kerma\Kerma-TimeSync.ps1'); Label='Kerma - Time Sync task' },
         @{ Name='Kerma - Time Sync (daily)'; Fragment=(Join-Path $env:ProgramData 'Kerma\Kerma-TimeSync.ps1'); Label='Kerma - Time Sync (daily) task' },
         @{ Name='Kerma - Remote'; Fragment=(Join-Path $env:ProgramData 'Kerma\remote\KermaRemote.ps1'); Label='Kerma - Remote task' },
+        @{ Name='Kerma - Sandbox Wallpaper'; Fragment=(Join-Path $env:ProgramData 'Kerma\wallpaper\Apply-SandboxWallpaper.ps1'); Label='Sandbox wallpaper task' },
+        @{ Name='Kerma - Sandbox Stream Deck'; Fragment=(Join-Path $env:ProgramData 'Kerma\streamdeck\Apply-SandboxStreamDeck.ps1'); Label='Sandbox Stream Deck task' },
         @{ Name='Kerma - Sandbox Component Update'; Fragment=(Join-Path $env:ProgramData 'Kerma\component-updater\SandboxComponentUpdater.ps1'); Label='Sandbox component updater task' },
         @{ Name='Kerma Games Scarlett Solo Reset Agent'; Fragment='C:\ProgramData\KermaGames\ScarlettReset\Kerma-ScarlettAgent.ps1'; Label='Scarlett reset agent task' },
         @{ Name='Datalogic Matrix120 Keyboard Wedge'; Fragment=(Join-Path $env:LOCALAPPDATA 'Kerma\Datalogic v2\Datalogic-Launcher.exe'); Label='Datalogic scanner task' }
@@ -343,12 +350,14 @@ function Invoke-KermaClean {
     $plan = @(Get-CleanPlan | Sort-Object @{ Expression = { if ($_.Type -eq 'Task') { 0 } elseif ($_.Type -eq 'App') { 2 } else { 1 } } })
     if (-not $plan.Count) { Write-Host 'No eligible Kerma-owned components were found.'; return }
     Write-Host ''
-    Write-Host 'Sandbox cleanup will remove the following items:'
+    if ($Preview) { Write-Host 'Sandbox cleanup preview (read-only):' }
+    else { Write-Host 'Sandbox cleanup will remove the following items:' }
     foreach ($item in $plan) {
         $suffix = if ($item.Type -eq 'App' -and $item.Legacy) { ' [sin registro de instalación de Kerma Setup]' } else { '' }
         Write-Host ('  - ' + $item.Name + $suffix)
     }
     Write-Host 'Se conservan RustDesk, Dealer App, configuración de red/firewall, identidad SBX01, contraseña de limpieza y sus evidencias.'
+    if ($Preview) { return }
     Write-Host 'Kerma Remote, agente Scarlett, monitor de CPU, componentes de OBS, escáner, tareas y programas listados sí se eliminan.'
     $legacy = @($plan | Where-Object { $_.Type -eq 'App' -and $_.Legacy })
     if ($legacy.Count) {
@@ -455,6 +464,8 @@ function Invoke-KermaClean {
                 (Join-Path $env:ProgramData 'Kerma\status.key') { $dependentTasks = @('Kerma - Status') }
                 (Join-Path $env:ProgramData 'Kerma\Kerma-TimeSync.ps1') { $dependentTasks = @('Kerma - Time Sync', 'Kerma - Time Sync (daily)') }
                 (Join-Path $env:ProgramData 'Kerma\remote') { $dependentTasks = @('Kerma - Remote') }
+                (Join-Path $env:ProgramData 'Kerma\wallpaper') { $dependentTasks = @('Kerma - Sandbox Wallpaper', 'Kerma - Sandbox Component Update') }
+                (Join-Path $env:ProgramData 'Kerma\streamdeck') { $dependentTasks = @('Kerma - Sandbox Stream Deck', 'Kerma - Sandbox Component Update') }
                 (Join-Path $env:ProgramData 'Kerma\component-updater') { $dependentTasks = @('Kerma - Sandbox Component Update') }
                 'C:\ProgramData\KermaGames\ScarlettReset' { $dependentTasks = @('Kerma Games Scarlett Solo Reset Agent') }
                 (Join-Path $env:LOCALAPPDATA 'Kerma\Datalogic v2') { $dependentTasks = @('Datalogic Matrix120 Keyboard Wedge', 'KG-TBL-SBX-01 - Card Scanner Startup') }
@@ -497,7 +508,7 @@ try {
     $script:securePathsValidated = $true
     Invoke-KermaClean
 } catch {
-    if ($script:securePathsValidated) { Write-CleanLog ('Cleanup stopped: ' + $_.Exception.Message) }
+    if ($script:securePathsValidated -and -not $Preview) { Write-CleanLog ('Cleanup stopped: ' + $_.Exception.Message) }
     Write-Error $_.Exception.Message
     exit 1
 }
