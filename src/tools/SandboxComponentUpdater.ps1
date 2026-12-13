@@ -11,6 +11,7 @@ $base = Join-Path $data 'component-updater'
 $log = Join-Path $base 'updater.log'
 $stagedDir = Join-Path $data 'wallpaper'
 $streamDeckDir = Join-Path $data 'streamdeck'
+$datalogicDir = Join-Path $data 'datalogic-update'
 $script:securePathsValidated = $false
 $script:componentMode = $false
 $trustedSids = @('S-1-5-18', 'S-1-5-32-544')
@@ -169,6 +170,93 @@ function Test-WallpaperBranchFields([object]$item) {
     return ((Test-ManifestText $item.version '^[0-9]+\.[0-9]+\.[0-9]+$') -and
         (Test-ManifestText $item.sha256 '^[A-Fa-f0-9]{64}$') -and
         ($item.assetUrl -is [string]) -and ($item.assetUrl -ceq $script:wallpaperBranchUrl))
+}
+function Test-DatalogicBridgeFields([object]$item) {
+    $urlPattern = '^https://raw\.githubusercontent\.com/Vilchaco/kerma-pc-setup/[A-Fa-f0-9]{40}/assets/Datalogic%20v2/Matrix120-Keyboard-Wedge\.ps1$'
+    return ((Test-ManifestText $item.version '^[0-9]+\.[0-9]+\.[0-9]+$') -and
+        (Test-ManifestText $item.sha256 '^[A-Fa-f0-9]{64}$') -and
+        (Test-ManifestText $item.assetUrl $urlPattern))
+}
+function Update-DatalogicBridge([object]$component) {
+    $version = [string]$component.version
+    $hash = ([string]$component.sha256).ToUpperInvariant()
+    if (-not (Test-Path -LiteralPath $datalogicDir)) { New-Item -ItemType Directory -Path $datalogicDir -Force | Out-Null }
+    Assert-SecurePath $datalogicDir $true
+    $stateFile = Join-Path $base 'installed-datalogic-bridge.json'
+    $previous = Read-UserComponentState $stateFile 'datalogic-bridge'
+    $state = Confirm-UserComponentApproval $stateFile 'datalogic-bridge' $version $hash $previous
+    $target = Join-Path $datalogicDir 'Matrix120-Keyboard-Wedge.ps1'
+    $request = Join-Path $datalogicDir 'staged.json'
+    $existingRequest = $null
+    if (Test-Path -LiteralPath $request -PathType Leaf) {
+        $requestItem = Get-Item -LiteralPath $request -Force
+        if (($requestItem.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $requestItem.Length -gt 2048) { Stop-Update 'Invalid Datalogic staged request.' }
+        try { $existingRequest = Get-Content -LiteralPath $request -Raw | ConvertFrom-Json } catch { }
+    }
+    if ($existingRequest -and ($existingRequest.version -cne $version -or $existingRequest.sha256 -cne $hash)) {
+        Remove-Item -LiteralPath $request -Force -ErrorAction Stop
+        $existingRequest = $null
+    }
+    if ((Test-StagedHash $target $hash) -and $existingRequest -and
+        $existingRequest.component -ceq 'datalogic-bridge' -and $existingRequest.version -ceq $version -and
+        $existingRequest.sha256 -ceq $hash -and $existingRequest.token -match '^[A-Fa-f0-9]{8}(?:-[A-Fa-f0-9]{4}){3}-[A-Fa-f0-9]{12}$') { return }
+
+    $stage = Join-Path $base ('datalogic-stage-' + [guid]::NewGuid())
+    New-Item -ItemType Directory -Path $stage -Force | Out-Null
+    try {
+        $download = Join-Path $stage 'Matrix120-Keyboard-Wedge.ps1'
+        Invoke-WebRequest -Uri ([string]$component.assetUrl) -OutFile $download -UseBasicParsing -TimeoutSec 60 -ErrorAction Stop
+        $item = Get-Item -LiteralPath $download -ErrorAction Stop
+        if ($item.Length -lt 512 -or $item.Length -gt 131072) { Stop-Update 'Datalogic bridge size is outside the allowed range.' }
+        $actualHash = (Get-FileHash -LiteralPath $download -Algorithm SHA256 -ErrorAction Stop).Hash
+        if ($actualHash -ne $hash) { Stop-Update 'Datalogic bridge SHA-256 does not match the signed approval.' }
+        $tokens = $null; $parseErrors = $null
+        [void][System.Management.Automation.Language.Parser]::ParseFile($download, [ref]$tokens, [ref]$parseErrors)
+        if ($parseErrors.Count) { Stop-Update 'Datalogic bridge failed PowerShell syntax validation.' }
+        $text = [IO.File]::ReadAllText($download)
+        if ($text -notmatch '460800' -or $text -notmatch '750' -or $text -notmatch 'COM3') { Stop-Update 'Datalogic bridge serial settings do not match the approved baseline.' }
+        $stageTarget = Join-Path $stage 'verified.ps1'
+        [IO.File]::Copy($download, $stageTarget)
+        # Publish only protected data. The SYSTEM task never executes this artifact.
+        $requestTemp = Join-Path $datalogicDir ('staged-' + [guid]::NewGuid() + '.tmp')
+        try {
+            $token = [guid]::NewGuid().ToString()
+            [ordered]@{ component = 'datalogic-bridge'; version = $version; sha256 = $hash; filename = 'Matrix120-Keyboard-Wedge.ps1'; token = $token } |
+                ConvertTo-Json -Compress | Set-Content -LiteralPath $requestTemp -Encoding ASCII
+            $publishTemp = Join-Path $datalogicDir ('Matrix120-' + [guid]::NewGuid().ToString('N') + '.tmp')
+            [IO.File]::Copy($stageTarget, $publishTemp)
+            if ((Get-FileHash -LiteralPath $publishTemp -Algorithm SHA256 -ErrorAction Stop).Hash -ne $hash) { Stop-Update 'Datalogic staged copy failed hash verification.' }
+            if (Test-Path -LiteralPath $target) {
+                $backup = Join-Path $datalogicDir 'Matrix120-Keyboard-Wedge.ps1.previous'
+                if (Test-Path -LiteralPath $backup) { Remove-Item -LiteralPath $backup -Force }
+                [IO.File]::Replace($publishTemp, $target, $backup)
+            } else { [IO.File]::Move($publishTemp, $target) }
+            if (Test-Path -LiteralPath $request) { [IO.File]::Replace($requestTemp, $request, [NullString]::Value) }
+            else { [IO.File]::Move($requestTemp, $request) }
+            Assert-SecurePath $target $false
+            Assert-SecurePath $request $false
+        } finally {
+            Remove-Item -LiteralPath $requestTemp -Force -ErrorAction SilentlyContinue
+            if ($publishTemp -and (Test-Path -LiteralPath $publishTemp)) { Remove-Item -LiteralPath $publishTemp -Force -ErrorAction SilentlyContinue }
+        }
+        Write-UpdateLog ('datalogic-bridge {0} verified and staged; waiting for explicit operator apply.' -f $version)
+    } finally {
+        if (Test-Path -LiteralPath $stage) { Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction SilentlyContinue }
+    }
+}
+function Invalidate-StaleDatalogicStage([object[]]$approvedComponents) {
+    $request = Join-Path $datalogicDir 'staged.json'
+    if (-not (Test-Path -LiteralPath $request -PathType Leaf)) { return }
+    $item = Get-Item -LiteralPath $request -Force -ErrorAction Stop
+    if (($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $item.Length -gt 2048) { Stop-Update 'Invalid Datalogic staged request.' }
+    $staged = $null
+    try { $staged = Get-Content -LiteralPath $request -Raw | ConvertFrom-Json } catch { }
+    $approved = @($approvedComponents | Where-Object { [string]$_.type -ceq 'datalogic-bridge' }) | Select-Object -First 1
+    if (-not $staged -or -not $approved -or $staged.version -cne [string]$approved.version -or
+        $staged.sha256 -cne ([string]$approved.sha256).ToUpperInvariant()) {
+        Remove-Item -LiteralPath $request -Force -ErrorAction Stop
+        Write-UpdateLog 'Removed a staged Datalogic request that no longer matches the signed approval manifest.'
+    }
 }
 function Update-StatusCollector([object]$approval) {
     $expectedUrl = 'https://github.com/Vilchaco/kerma-pc-setup/releases/download/v{0}/{1}' -f $approval.version, $approval.assetName
@@ -418,11 +506,12 @@ function Update-WallpaperTemplate([object]$component) {
 try {
     Assert-SecurePath $data $true
     Assert-SecurePath $base $true
-    foreach ($protected in @((Join-Path $data 'pc.json'), (Join-Path $data 'Kerma-Status.ps1'), (Join-Path $base 'trust.json'), (Join-Path $base 'approval.cer'), (Join-Path $base 'installed.json'), (Join-Path $base 'installed.json.previous'), (Join-Path $base 'Kerma-Status.ps1.previous'), (Join-Path $base 'approved.json'), (Join-Path $base 'approved.sig'), (Join-Path $base 'updater.log'), (Join-Path $base 'installed-wallpaper.json'), (Join-Path $base 'installed-wallpaper.json.previous'), (Join-Path $base 'installed-streamdeck.json'), (Join-Path $stagedDir 'apply-request.json'), (Join-Path $streamDeckDir 'apply-request.json'), (Join-Path $stagedDir 'wallpaper-base.jpg'), (Join-Path $stagedDir 'wallpaper-base.jpg.previous'), (Join-Path $streamDeckDir 'layout.json'))) {
+    foreach ($protected in @((Join-Path $data 'pc.json'), (Join-Path $data 'Kerma-Status.ps1'), (Join-Path $base 'trust.json'), (Join-Path $base 'approval.cer'), (Join-Path $base 'installed.json'), (Join-Path $base 'installed.json.previous'), (Join-Path $base 'Kerma-Status.ps1.previous'), (Join-Path $base 'approved.json'), (Join-Path $base 'approved.sig'), (Join-Path $base 'updater.log'), (Join-Path $base 'installed-wallpaper.json'), (Join-Path $base 'installed-wallpaper.json.previous'), (Join-Path $base 'installed-streamdeck.json'), (Join-Path $base 'installed-datalogic-bridge.json'), (Join-Path $datalogicDir 'staged.json'), (Join-Path $datalogicDir 'Matrix120-Keyboard-Wedge.ps1'), (Join-Path $datalogicDir 'Matrix120-Keyboard-Wedge.ps1.previous'), (Join-Path $stagedDir 'apply-request.json'), (Join-Path $streamDeckDir 'apply-request.json'), (Join-Path $stagedDir 'wallpaper-base.jpg'), (Join-Path $stagedDir 'wallpaper-base.jpg.previous'), (Join-Path $streamDeckDir 'layout.json'))) {
         if (Test-Path -LiteralPath $protected) { Assert-SecurePath $protected $false }
     }
     if (Test-Path -LiteralPath $stagedDir) { Assert-SecurePath $stagedDir $true }
     if (Test-Path -LiteralPath $streamDeckDir) { Assert-SecurePath $streamDeckDir $true }
+    if (Test-Path -LiteralPath $datalogicDir) { Assert-SecurePath $datalogicDir $true }
     $script:securePathsValidated = $true
     $computer = Get-CimInstance -ClassName Win32_ComputerSystem -ErrorAction Stop
     if ($computer.Name -ne 'KG-TBL-SBX-01') { exit 0 }
@@ -467,15 +556,16 @@ try {
             Stop-Update 'Approval manifest has unsupported fields.'
         }
         if (-not (Test-ReleaseUrl $approval)) { Stop-Update 'Approved asset URL does not match its version.' }
+        Invalidate-StaleDatalogicStage @()
         Update-StatusCollector $approval
     } elseif ($approval.schema -eq 2) {
         # Validate the whole manifest before applying anything.
         $components = @($approval.components)
-        if ($components.Count -lt 1 -or $components.Count -gt 4) { Stop-Update 'Approval manifest has an unsupported number of components.' }
+        if ($components.Count -lt 1 -or $components.Count -gt 5) { Stop-Update 'Approval manifest has an unsupported number of components.' }
         $types = @()
         foreach ($component in $components) {
             $type = [string]$component.type
-            if ($type -cne 'status-collector' -and $type -cne 'wallpaper-template' -and $type -cne 'wallpaper-branch-template' -and $type -cne 'streamdeck-sandbox-layout') { Stop-Update 'Approval manifest contains an unsupported component type.' }
+            if ($type -cne 'status-collector' -and $type -cne 'wallpaper-template' -and $type -cne 'wallpaper-branch-template' -and $type -cne 'streamdeck-sandbox-layout' -and $type -cne 'datalogic-bridge') { Stop-Update 'Approval manifest contains an unsupported component type.' }
             $logicalType = if ($type -ceq 'wallpaper-branch-template') { 'wallpaper-template' } else { $type }
             if ($types -contains $logicalType) { Stop-Update 'Approval manifest contains duplicate component types.' }
             $types += $logicalType
@@ -485,10 +575,13 @@ try {
                 if (-not (Test-WallpaperBranchFields $component)) { Stop-Update 'Approval manifest has unsupported fields.' }
             } elseif ($type -ceq 'streamdeck-sandbox-layout') {
                 if (-not (Test-StreamDeckLayoutFields $component)) { Stop-Update 'Approval manifest has unsupported fields.' }
+            } elseif ($type -ceq 'datalogic-bridge') {
+                if (-not (Test-DatalogicBridgeFields $component)) { Stop-Update 'Approval manifest has unsupported fields.' }
             } else {
                 if (-not (Test-WallpaperFields $component) -or -not (Test-ReleaseUrl $component)) { Stop-Update 'Approval manifest has unsupported fields.' }
             }
         }
+        Invalidate-StaleDatalogicStage $components
 
         # Each component runs independently; a failure is logged and the remaining components still run.
         $componentFailed = $false
@@ -499,6 +592,7 @@ try {
                 if ($type -ceq 'status-collector') { Update-StatusCollector $component }
                 elseif ($type -ceq 'wallpaper-branch-template') { Update-WallpaperBranchTemplate $component }
                 elseif ($type -ceq 'streamdeck-sandbox-layout') { Update-StreamDeckLayout $component }
+                elseif ($type -ceq 'datalogic-bridge') { Update-DatalogicBridge $component }
                 else { Update-WallpaperTemplate $component }
             } catch {
                 $componentFailed = $true

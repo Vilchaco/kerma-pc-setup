@@ -33,6 +33,7 @@ $latin1 = [System.Text.Encoding]::GetEncoding(28591)
 $armed = $true
 $lastValue = ""
 $lastValidAt = [DateTime]::MinValue
+$bridgeInstanceId = [guid]::NewGuid().ToString()
 
 try {
     $waiting = $false
@@ -46,7 +47,7 @@ try {
             Start-Sleep -Seconds 3
         }
     }
-    Write-BridgeLog "STARTED: $PortName at $BaudRate baud; duplicate lock enabled."
+    Write-BridgeLog "STARTED: $PortName at $BaudRate baud; duplicate lock enabled. PID=$PID Instance=$bridgeInstanceId"
 
     while ($true) {
         try {

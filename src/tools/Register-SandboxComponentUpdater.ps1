@@ -52,6 +52,12 @@ $base = Join-Path $data 'component-updater'
 $updater = Join-Path $base 'SandboxComponentUpdater.ps1'
 Assert-TrustedEnrollmentPath $base $true
 Assert-TrustedEnrollmentPath $updater $false
+$datalogicDir = Join-Path $data 'datalogic-update'
+$datalogicApply = Join-Path $datalogicDir 'Apply-SandboxDatalogicBridge.ps1'
+if (Test-Path -LiteralPath $datalogicDir) {
+    Assert-TrustedEnrollmentPath $datalogicDir $true
+    if (Test-Path -LiteralPath $datalogicApply) { Assert-TrustedEnrollmentPath $datalogicApply $false }
+}
 
 $approvalPath = Join-Path $base 'approval.cer'
 $trustPath = Join-Path $base 'trust.json'

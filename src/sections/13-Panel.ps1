@@ -103,6 +103,7 @@ function Install-SandboxComponentUpdater($pc, [string]$dataDir) {
         $wallDir = Join-Path $dataDir 'wallpaper'
         $fontsDir = Join-Path $wallDir 'fonts'
         $sdDir = Join-Path $dataDir 'streamdeck'
+        $datalogicDir = Join-Path $dataDir 'datalogic-update'
         $trustFile = Join-Path $base 'trust.json'
         $certFile = Join-Path $base 'approval.cer'
         $hasTrust = Test-Path -LiteralPath $trustFile -PathType Leaf
@@ -119,7 +120,7 @@ function Install-SandboxComponentUpdater($pc, [string]$dataDir) {
         }
 
         $sidType = [Security.Principal.SecurityIdentifier]
-        foreach ($directory in @($base, $wallDir, $fontsDir, $sdDir)) {
+        foreach ($directory in @($base, $wallDir, $fontsDir, $sdDir, $datalogicDir)) {
             if (-not (Test-Path -LiteralPath $directory)) { New-Item -ItemType Directory -Path $directory -ErrorAction Stop | Out-Null }
             $item = Get-Item -LiteralPath $directory -Force
             if (-not $item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw ('Invalid Sandbox directory: ' + $directory) }
@@ -143,12 +144,25 @@ function Install-SandboxComponentUpdater($pc, [string]$dataDir) {
         }
         Set-Acl -LiteralPath $base -AclObject $security -ErrorAction Stop
 
+        # Staged bytes and the manual apply helper are readable by the operator,
+        # but only SYSTEM/Administrators can replace either one.
+        $operatorSid = (Get-LocalUser -Name 'kg-tbl-sbx-01' -ErrorAction Stop).SID
+        $datalogicSecurity = New-Object Security.AccessControl.DirectorySecurity
+        $datalogicSecurity.SetAccessRuleProtection($true, $false)
+        $datalogicSecurity.SetOwner($administrators)
+        foreach ($sid in @($system, $administrators)) {
+            $datalogicSecurity.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule($sid, 'FullControl', 'ContainerInherit,ObjectInherit', 'None', 'Allow')))
+        }
+        $datalogicSecurity.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule($operatorSid, 'ReadAndExecute', 'ContainerInherit,ObjectInherit', 'None', 'Allow')))
+        Set-Acl -LiteralPath $datalogicDir -AclObject $datalogicSecurity -ErrorAction Stop
+
         $files = @(
             @{ Source = (Join-Path $source 'SandboxComponentUpdater.ps1'); Destination = (Join-Path $base 'SandboxComponentUpdater.ps1') },
             @{ Source = (Join-Path $source 'Register-SandboxComponentUpdater.ps1'); Destination = (Join-Path $base 'Register-SandboxComponentUpdater.ps1') },
             @{ Source = (Join-Path $source 'Apply-SandboxWallpaper.ps1'); Destination = (Join-Path $wallDir 'Apply-SandboxWallpaper.ps1') },
             @{ Source = (Join-Path $Root 'sections\12-Fondo.ps1'); Destination = (Join-Path $wallDir 'Fondo-Dibujo.ps1') },
-            @{ Source = (Join-Path $source 'Apply-SandboxStreamDeck.ps1'); Destination = (Join-Path $sdDir 'Apply-SandboxStreamDeck.ps1') }
+            @{ Source = (Join-Path $source 'Apply-SandboxStreamDeck.ps1'); Destination = (Join-Path $sdDir 'Apply-SandboxStreamDeck.ps1') },
+            @{ Source = (Join-Path $source 'Apply-SandboxDatalogicBridge.ps1'); Destination = (Join-Path $datalogicDir 'Apply-SandboxDatalogicBridge.ps1') }
         )
         foreach ($fontName in @('Orbitron-Black.ttf', 'Sora-Regular.ttf')) {
             $files += @{ Source = (Join-Path (Get-AssetsDir) ('fonts\' + $fontName)); Destination = (Join-Path $fontsDir $fontName) }
@@ -196,6 +210,7 @@ function Install-SandboxComponentUpdater($pc, [string]$dataDir) {
         }
         & (Join-Path $base 'Register-SandboxComponentUpdater.ps1') -PublicCertificatePath $certFile -ReactivateTasks $pausedTasks
         Write-Ok (L 'Sandbox component updater tasks migrated with the enrolled certificate.' 'Se migraron las tareas del actualizador de Sandbox con el certificado enrolado.')
+        Write-Note (L 'Datalogic bridge approvals are staged automatically and require a manual safe-window apply in the interactive operator session.' 'Las aprobaciones del puente Datalogic se preparan automáticamente; aplíquelas manualmente en una ventana segura desde la sesión interactiva del operador: powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$env:ProgramData\Kerma\datalogic-update\Apply-SandboxDatalogicBridge.ps1"')
     } catch {
         $original = $_
         $rollbackErrors = @()

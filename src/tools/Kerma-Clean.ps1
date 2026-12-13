@@ -303,6 +303,7 @@ function Get-CleanPlan {
         @{ Name='Sandbox wallpaper staging'; Path=(Join-Path $env:ProgramData 'Kerma\wallpaper'); Type='Directory' },
         @{ Name='Sandbox Stream Deck staging'; Path=(Join-Path $env:ProgramData 'Kerma\streamdeck'); Type='Directory' },
         @{ Name='Sandbox component updater'; Path=(Join-Path $env:ProgramData 'Kerma\component-updater'); Type='Directory' },
+        @{ Name='Sandbox Datalogic update helper and staged payload'; Path=(Join-Path $env:ProgramData 'Kerma\datalogic-update'); Type='Directory' },
         @{ Name='Scarlett agent'; Path='C:\ProgramData\KermaGames\ScarlettReset'; Type='Directory'; Marker='Kerma-ScarlettAgent.ps1' }
     )
     foreach ($f in $files) {
@@ -470,6 +471,7 @@ function Invoke-KermaClean {
                 (Join-Path $env:ProgramData 'Kerma\wallpaper') { $dependentTasks = @('Kerma - Sandbox Wallpaper', 'Kerma - Sandbox Component Update') }
                 (Join-Path $env:ProgramData 'Kerma\streamdeck') { $dependentTasks = @('Kerma - Sandbox Stream Deck', 'Kerma - Sandbox Component Update') }
                 (Join-Path $env:ProgramData 'Kerma\component-updater') { $dependentTasks = @('Kerma - Sandbox Component Update') }
+                (Join-Path $env:ProgramData 'Kerma\datalogic-update') { $dependentTasks = @('Kerma - Sandbox Component Update') }
                 'C:\ProgramData\KermaGames\ScarlettReset' { $dependentTasks = @('Kerma Games Scarlett Solo Reset Agent') }
                 (Join-Path $env:LOCALAPPDATA 'Kerma\Datalogic v2') { $dependentTasks = @('Datalogic Matrix120 Keyboard Wedge', 'KG-TBL-SBX-01 - Card Scanner Startup') }
                 'C:\Program Files\Kerma-LibreHardwareMonitor-0.9.6' { $dependentTasks = @('Kerma - Status') }
