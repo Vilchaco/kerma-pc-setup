@@ -108,6 +108,8 @@ function Set-DealerAppForeground {
     for ($try = 1; $try -le 8; $try++) {
         # la ventana de Stream Deck (se muestra sola unos segundos despues de abrirse) se minimiza; la app sigue en marcha
         foreach ($sd in @(Get-Process -Name 'StreamDeck' -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne 0 })) { [void][K.W]::ShowWindow($sd.MainWindowHandle, 6) }
+        # consolas abiertas (PowerShell, cmd, Terminal) no deben quedar sobre la Dealer App: se minimizan, no se cierran
+        foreach ($con in @(Get-Process -Name 'powershell','pwsh','cmd','WindowsTerminal' -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne 0 })) { [void][K.W]::ShowWindow($con.MainWindowHandle, 6) }
         Start-Sleep -Milliseconds 500
         $dealer = Get-Process -Name 'dealer-control' -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne 0 } | Select-Object -First 1
         if ($dealer) {
@@ -127,7 +129,16 @@ function Set-DealerAppForeground {
         }
         if ($try -lt 8) { Start-Sleep -Seconds 6 }
     }
-    $now = if ($focused) { 'focused' } else { 'could not be focused' }
+    $other = ''
+    if (-not $focused) {
+        try {
+            $fpid = [uint32]0
+            [void][K.W]::GetWindowThreadProcessId([K.W]::GetForegroundWindow(), [ref]$fpid)
+            $fproc = Get-Process -Id $fpid -ErrorAction Stop
+            $other = ' (foreground: ' + $fproc.ProcessName + ' - ' + $fproc.MainWindowTitle + ')'
+        } catch { }
+    }
+    $now = if ($focused) { 'focused' } else { 'could not be focused' + $other }
     Write-ApplyLog ('Dealer App ' + $now + ' after Stream Deck restart.')
 }
 
