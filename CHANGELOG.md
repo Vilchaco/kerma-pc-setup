@@ -2,6 +2,12 @@
 
 Todas las versiones de Kerma PC Setup, de la más reciente a la más antigua. El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y la numeración sigue el [versionado semántico](https://semver.org/lang/es/).
 
+## [5.24.4] - 2026-12-13 - Prueba del fondo de pantalla en Sandbox 01
+
+- Actualizador de componentes con manifiesto firmado de varios componentes (schema 2).
+- Componente de plantilla de fondo de pantalla y su aplicador en contexto de usuario.
+- Plantilla de fondo de prueba con una etiqueta visible; solo para la prueba piloto.
+
 ## [5.24.3] - 2026-12-12 - Prueba del colector en Sandbox 01
 
 - El reporte incluye la versión del colector para comprobar su actualización por separado.
