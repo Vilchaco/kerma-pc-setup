@@ -151,6 +151,8 @@ $runId = [guid]::NewGuid().ToString('N')
 $runBackup = Join-Path $targetDirectory ('Matrix120-Keyboard-Wedge.rollback-' + $runId + '.ps1')
 $replaced = $false
 $stoppedByThisRun = $false
+$temp = $null
+$restoreTemp = $null
 try {
     if ($wasRunning) {
         Stop-ScheduledTask -TaskPath '\' -TaskName $taskName -ErrorAction Stop
@@ -213,9 +215,9 @@ try {
     }
     throw ('Datalogic update failed and the previous bridge was restored: ' + $failure)
 } finally {
-    if (Test-Path -LiteralPath $temp) { Remove-Item -LiteralPath $temp -Force -ErrorAction SilentlyContinue }
-    if (Test-Path -LiteralPath $restoreTemp) { Remove-Item -LiteralPath $restoreTemp -Force -ErrorAction SilentlyContinue }
-    if (-not $preserveRunBackup -and (Test-Path -LiteralPath $runBackup)) { Remove-Item -LiteralPath $runBackup -Force -ErrorAction SilentlyContinue }
+    if ($temp -and (Test-Path -LiteralPath $temp)) { Remove-Item -LiteralPath $temp -Force -ErrorAction SilentlyContinue }
+    if ($restoreTemp -and (Test-Path -LiteralPath $restoreTemp)) { Remove-Item -LiteralPath $restoreTemp -Force -ErrorAction SilentlyContinue }
+    if (-not $preserveRunBackup -and $runBackup -and (Test-Path -LiteralPath $runBackup)) { Remove-Item -LiteralPath $runBackup -Force -ErrorAction SilentlyContinue }
     if ($applyMutex) {
         try { $applyMutex.ReleaseMutex() } catch { }
         $applyMutex.Dispose()
