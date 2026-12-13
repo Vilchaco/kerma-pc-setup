@@ -119,8 +119,7 @@ function Set-DealerAppForeground {
             $me = [K.W]::GetCurrentThreadId()
             $at = ($ft -ne 0 -and $ft -ne $me) -and [K.W]::AttachThreadInput($me, $ft, $true)
             [void][K.W]::ShowWindow($h, 3)
-            [void][K.W]::SetWindowPos($h, [IntPtr](-1), 0, 0, 0, 0, 0x0003)
-            [void][K.W]::SetWindowPos($h, [IntPtr](-2), 0, 0, 0, 0, 0x0003)
+            [void][K.W]::SetWindowPos($h, [IntPtr](-1), 0, 0, 0, 0, 0x0003)   # HWND_TOPMOST: se queda por encima de todo (la app no tiene dialogos)
             [void][K.W]::BringWindowToTop($h); [void][K.W]::SetForegroundWindow($h)
             if ($at) { [void][K.W]::AttachThreadInput($me, $ft, $false) }
             Start-Sleep -Milliseconds 300
