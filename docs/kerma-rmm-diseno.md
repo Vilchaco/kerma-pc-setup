@@ -111,3 +111,25 @@ El PC confia en un certificado distinto por nivel. Los niveles 2 y 3 deberian fi
 - Un error en el agente puede dejar un PC sin actualizaciones: por eso H0 va primero.
 - Todo el codigo de PC es Windows PowerShell 5.1 y no se puede ejecutar en el entorno de desarrollo: cada hito se valida en Sandbox 01 antes de avanzar.
 - El panel pasa a ser un sistema con mas poder (roles, auditoria, trabajos): hay que protegerlo igual que si fuera produccion.
+
+## 9. Firmas múltiples y keyring (varios administradores)
+
+**Objetivo:** que varios administradores puedan publicar actualizaciones sin depender de una sola persona ni de un solo portátil, manteniendo la seguridad.
+
+**Modelo**
+1. Cada administrador tiene su propia clave; solo se comparte el certificado público. Preferible en hardware (YubiKey); en el primer paso, clave cifrada con contraseña.
+2. El PC confía en una lista de firmantes (`keyring`) y no en un único certificado. Fase 2: el keyring va firmado por una clave raíz fuera de línea con custodia 2 de 3.
+3. Umbral de firmas por nivel: N1 datos = 1; N2 software/configuración = 2 firmantes distintos; N3 red/RustDesk/cuentas y cambios del keyring = 2 con hardware y ventana de mantenimiento.
+4. Los certificados caducan (~90 días) y habrá lista de revocación firmada comprobada en cada latido (fase 2).
+5. Proponer ≠ firmar: la firma solo se hace sobre un commit revisado por otra persona (protección de rama + revisión obligatoria).
+6. Transparencia: el PC registra qué firmantes validaron cada aprobación; el panel la muestra y avisa de cada publicación (fase 2).
+
+**Implementado (fase 1, Sandbox 01)**
+- `approved.sigs` junto a `approved.json`: `{"signatures":[{"keyId":"<huella>","sig":"<base64>"}]}`. Si no existe, el PC usa el `approved.sig` anterior atribuido al certificado principal (compatibilidad).
+- El actualizador cuenta firmantes **distintos y válidos** entre los inscritos (`approval.cer` + `signers\<HUELLA>.cer`), ignorando firmas desconocidas o inválidas y certificados caducados.
+- `trust.json` admite `thresholds` (`"1"` datos: wallpaper y Stream Deck; `"2"` software: colector y Datalogic). Por defecto 1, así que no cambia nada hasta que se suba el umbral.
+- El umbral exigido es el mayor de los componentes del manifiesto.
+- `src/tools/Add-SandboxApprovalSigner.ps1` (admin, en el PC): inscribe o retira firmantes y fija umbrales (no permite un umbral mayor que los firmantes inscritos). Re-ejecutar Register conserva los umbrales.
+- `tools/add-sandbox-approval-signature.sh`: añade la firma de un admin a un `approved.json` existente sin regenerarlo; el siguiente admin ejecuta el mismo script con su clave.
+
+**Pendiente (fase 2):** keyring firmado por raíz, revocación y caducidad gestionada, niveles N3, auditoría en el panel, comprobación automática commit firmado = commit revisado.

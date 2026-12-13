@@ -506,7 +506,7 @@ function Update-WallpaperTemplate([object]$component) {
 try {
     Assert-SecurePath $data $true
     Assert-SecurePath $base $true
-    foreach ($protected in @((Join-Path $data 'pc.json'), (Join-Path $data 'Kerma-Status.ps1'), (Join-Path $base 'trust.json'), (Join-Path $base 'approval.cer'), (Join-Path $base 'installed.json'), (Join-Path $base 'installed.json.previous'), (Join-Path $base 'Kerma-Status.ps1.previous'), (Join-Path $base 'approved.json'), (Join-Path $base 'approved.sig'), (Join-Path $base 'updater.log'), (Join-Path $base 'installed-wallpaper.json'), (Join-Path $base 'installed-wallpaper.json.previous'), (Join-Path $base 'installed-streamdeck.json'), (Join-Path $base 'installed-datalogic-bridge.json'), (Join-Path $datalogicDir 'staged.json'), (Join-Path $datalogicDir 'Matrix120-Keyboard-Wedge.ps1'), (Join-Path $datalogicDir 'Matrix120-Keyboard-Wedge.ps1.previous'), (Join-Path $stagedDir 'apply-request.json'), (Join-Path $streamDeckDir 'apply-request.json'), (Join-Path $stagedDir 'wallpaper-base.jpg'), (Join-Path $stagedDir 'wallpaper-base.jpg.previous'), (Join-Path $streamDeckDir 'layout.json'))) {
+    foreach ($protected in @((Join-Path $data 'pc.json'), (Join-Path $data 'Kerma-Status.ps1'), (Join-Path $base 'trust.json'), (Join-Path $base 'approval.cer'), (Join-Path $base 'installed.json'), (Join-Path $base 'installed.json.previous'), (Join-Path $base 'Kerma-Status.ps1.previous'), (Join-Path $base 'approved.json'), (Join-Path $base 'approved.sig'), (Join-Path $base 'approved.sigs'), (Join-Path $base 'updater.log'), (Join-Path $base 'installed-wallpaper.json'), (Join-Path $base 'installed-wallpaper.json.previous'), (Join-Path $base 'installed-streamdeck.json'), (Join-Path $base 'installed-datalogic-bridge.json'), (Join-Path $datalogicDir 'staged.json'), (Join-Path $datalogicDir 'Matrix120-Keyboard-Wedge.ps1'), (Join-Path $datalogicDir 'Matrix120-Keyboard-Wedge.ps1.previous'), (Join-Path $stagedDir 'apply-request.json'), (Join-Path $streamDeckDir 'apply-request.json'), (Join-Path $stagedDir 'wallpaper-base.jpg'), (Join-Path $stagedDir 'wallpaper-base.jpg.previous'), (Join-Path $streamDeckDir 'layout.json'))) {
         if (Test-Path -LiteralPath $protected) { Assert-SecurePath $protected $false }
     }
     if (Test-Path -LiteralPath $stagedDir) { Assert-SecurePath $stagedDir $true }
@@ -531,26 +531,91 @@ try {
     }
     $certPath = Join-Path $base 'approval.cer'
     if (-not (Test-Path -LiteralPath $certPath -PathType Leaf)) { Stop-Update 'Approval signing certificate is missing.' }
-    $cert = New-Object Security.Cryptography.X509Certificates.X509Certificate2($certPath)
-    if ($cert.Thumbprint -ne [string]$trust.certificateThumbprint) { Stop-Update 'Approval signing certificate thumbprint does not match the enrolled value.' }
     $now = Get-Date
-    if ($now -lt $cert.NotBefore -or $now -gt $cert.NotAfter) { Stop-Update 'Approval signing certificate is outside its validity period.' }
+    # Enrolled signers: the primary certificate plus optional extra admins in signers\<THUMBPRINT>.cer.
+    $signerFiles = @($certPath)
+    $signersDir = Join-Path $base 'signers'
+    if (Test-Path -LiteralPath $signersDir) {
+        Assert-SecurePath $signersDir $true
+        foreach ($extra in @(Get-ChildItem -LiteralPath $signersDir -Filter '*.cer' -File -ErrorAction Stop)) {
+            Assert-SecurePath $extra.FullName $false
+            $signerFiles += $extra.FullName
+        }
+    }
+    $enrolled = @{}
+    foreach ($file in $signerFiles) {
+        $candidate = New-Object Security.Cryptography.X509Certificates.X509Certificate2($file)
+        if ($file -eq $certPath) {
+            if ($candidate.Thumbprint -ne [string]$trust.certificateThumbprint) { $candidate.Dispose(); Stop-Update 'Approval signing certificate thumbprint does not match the enrolled value.' }
+        } elseif ($candidate.Thumbprint -ne [IO.Path]::GetFileNameWithoutExtension($file).ToUpperInvariant()) {
+            $candidate.Dispose(); Stop-Update ('Signer certificate file name does not match its thumbprint: ' + $file)
+        }
+        if ($now -lt $candidate.NotBefore -or $now -gt $candidate.NotAfter) {
+            Write-UpdateLog ('Signer certificate ' + $candidate.Thumbprint + ' is outside its validity period; ignored.')
+            $candidate.Dispose(); continue
+        }
+        $enrolled[$candidate.Thumbprint] = $candidate
+    }
+    $certs = @($enrolled.Values)
+    if ($enrolled.Count -eq 0) { Stop-Update 'No valid approval signing certificate is enrolled.' }
 
     $manifestPath = Join-Path $base 'approved.json'
     $signaturePath = Join-Path $base 'approved.sig'
+    $signaturesPath = Join-Path $base 'approved.sigs'
     Invoke-WebRequest -Uri $approvalUri -OutFile $manifestPath -UseBasicParsing -TimeoutSec 30 -ErrorAction Stop
-    Invoke-WebRequest -Uri ([uri]($approvalUri.AbsoluteUri -replace 'approved\.json$', 'approved.sig')) -OutFile $signaturePath -UseBasicParsing -TimeoutSec 30 -ErrorAction Stop
     $manifestBytes = [IO.File]::ReadAllBytes($manifestPath)
-    $signature = [Convert]::FromBase64String(([IO.File]::ReadAllText($signaturePath)).Trim())
-    $rsa = [Security.Cryptography.X509Certificates.RSACertificateExtensions]::GetRSAPublicKey($cert)
-    if (-not $rsa.VerifyData([byte[]]$manifestBytes, $signature,
-            [Security.Cryptography.HashAlgorithmName]::SHA256,
-            [Security.Cryptography.RSASignaturePadding]::Pkcs1)) {
-        Stop-Update 'Approval manifest signature is invalid.'
+
+    # Signature list: approved.sigs = {"signatures":[{"keyId":"<THUMBPRINT>","sig":"<base64>"}]}.
+    # Falls back to the legacy single approved.sig, attributed to the primary certificate.
+    $candidates = @()
+    $sigsFetched = $false
+    try {
+        Invoke-WebRequest -Uri ([uri]($approvalUri.AbsoluteUri -replace 'approved\.json$', 'approved.sigs')) -OutFile $signaturesPath -UseBasicParsing -TimeoutSec 30 -ErrorAction Stop
+        $sigsFetched = $true
+    } catch {
+        if (Test-Path -LiteralPath $signaturesPath) { Remove-Item -LiteralPath $signaturesPath -Force -ErrorAction SilentlyContinue }
     }
+    if ($sigsFetched) {
+        $sigList = [IO.File]::ReadAllText($signaturesPath) | ConvertFrom-Json
+        foreach ($entry in @($sigList.signatures)) {
+            $candidates += @{ KeyId = ([string]$entry.keyId).ToUpperInvariant(); Sig = [string]$entry.sig }
+        }
+    } else {
+        Invoke-WebRequest -Uri ([uri]($approvalUri.AbsoluteUri -replace 'approved\.json$', 'approved.sig')) -OutFile $signaturePath -UseBasicParsing -TimeoutSec 30 -ErrorAction Stop
+        $candidates += @{ KeyId = ([string]$trust.certificateThumbprint).ToUpperInvariant(); Sig = ([IO.File]::ReadAllText($signaturePath)).Trim() }
+    }
+    # Count distinct enrolled signers whose signature verifies; unknown or invalid entries are ignored.
+    $validSigners = @{}
+    foreach ($entry in $candidates) {
+        if (-not $enrolled.ContainsKey($entry.KeyId) -or $validSigners.ContainsKey($entry.KeyId)) { continue }
+        try { $signatureBytes = [Convert]::FromBase64String($entry.Sig.Trim()) } catch { continue }
+        $verifier = [Security.Cryptography.X509Certificates.RSACertificateExtensions]::GetRSAPublicKey($enrolled[$entry.KeyId])
+        try {
+            if ($verifier.VerifyData([byte[]]$manifestBytes, $signatureBytes,
+                    [Security.Cryptography.HashAlgorithmName]::SHA256,
+                    [Security.Cryptography.RSASignaturePadding]::Pkcs1)) { $validSigners[$entry.KeyId] = $true }
+        } finally { $verifier.Dispose() }
+    }
+    if ($validSigners.Count -lt 1) { Stop-Update 'Approval manifest signature is invalid.' }
+    $signerList = (@($validSigners.Keys) | Sort-Object) -join ','
 
     $manifestText = [Text.Encoding]::UTF8.GetString($manifestBytes)
     $approval = $manifestText | ConvertFrom-Json
+    # Signature threshold by level: 1 data (wallpaper, Stream Deck), 2 software (collector, Datalogic).
+    # Configured in trust.json "thresholds"; default 1 so a single enrolled signer keeps working.
+    $requiredSigners = 1
+    $approvalComponents = if ($approval.schema -eq 2) { @($approval.components) } else { @($approval) }
+    foreach ($c in $approvalComponents) {
+        $t = if ($approval.schema -eq 2) { [string]$c.type } else { 'status-collector' }
+        $level = if ($t -ceq 'status-collector' -or $t -ceq 'datalogic-bridge') { '2' } else { '1' }
+        $need = 1
+        if ($trust.thresholds -and $trust.thresholds.PSObject.Properties[$level]) { $need = [int]$trust.thresholds.$level }
+        if ($need -gt $requiredSigners) { $requiredSigners = $need }
+    }
+    if ($validSigners.Count -lt $requiredSigners) {
+        Stop-Update ('Approval needs {0} distinct signers but only {1} valid ({2}).' -f $requiredSigners, $validSigners.Count, $signerList)
+    }
+    Write-UpdateLog ('Approval verified; signers: ' + $signerList)
     if ($approval.schema -eq 1) {
         if ($approval.component -ne 'sandbox-status-collector' -or -not (Test-CollectorFields $approval)) {
             Stop-Update 'Approval manifest has unsupported fields.'
@@ -608,6 +673,5 @@ try {
     if ($script:securePathsValidated) { Write-UpdateLog ('Update failed: ' + $_.Exception.Message) }
     exit 1
 } finally {
-    if ($rsa) { $rsa.Dispose() }
-    if ($cert) { $cert.Dispose() }
+    foreach ($c in @($certs)) { if ($c) { $c.Dispose() } }
 }

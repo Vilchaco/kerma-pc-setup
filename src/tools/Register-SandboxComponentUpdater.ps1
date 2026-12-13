@@ -85,6 +85,11 @@ if ((Resolve-Path -LiteralPath $PublicCertificatePath).Path -ieq $approvalPath -
     $current = Get-Content -LiteralPath $trustPath -Raw | ConvertFrom-Json
     if ($current.certificateThumbprint -ne $thumbprint) { throw 'The installed certificate does not match the enrolled thumbprint.' }
 }
+# Re-registering must not drop signature thresholds set by Add-SandboxApprovalSigner.ps1.
+if (Test-Path -LiteralPath $trustPath) {
+    $existing = Get-Content -LiteralPath $trustPath -Raw | ConvertFrom-Json
+    if ($existing.thresholds -and $existing.certificateThumbprint -eq $thumbprint) { $trust['thresholds'] = $existing.thresholds }
+}
 
 $operatorName = 'kg-tbl-sbx-01'
 $operatorSid = (Get-LocalUser -Name $operatorName -ErrorAction Stop).SID.Value
