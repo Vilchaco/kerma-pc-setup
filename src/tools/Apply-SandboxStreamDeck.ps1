@@ -130,7 +130,12 @@ function Invoke-LayoutSync {
     $count = 0
     try {
         if ($wasRunning) {
-            $running | Stop-Process -Force -ErrorAction SilentlyContinue
+            $elevated = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+            Write-ApplyLog ('Closing Stream Deck: user {0}, elevated {1}, pid(s) {2}' -f [Environment]::UserName, $elevated, (($running | ForEach-Object { $_.Id }) -join ','))
+            try { $running | Stop-Process -Force -ErrorAction Stop } catch { Write-ApplyLog ('Stop-Process: ' + $_.Exception.Message) }
+            if (Get-Process -Name 'StreamDeck' -ErrorAction SilentlyContinue) {
+                foreach ($proc in $running) { try { $null = & (Join-Path $env:SystemRoot 'System32\taskkill.exe') /F /T /PID $proc.Id 2>&1 } catch { } }
+            }
             for ($i = 0; $i -lt 15 -and (Get-Process -Name 'StreamDeck' -ErrorAction SilentlyContinue); $i++) { Start-Sleep -Seconds 1 }
             if (Get-Process -Name 'StreamDeck' -ErrorAction SilentlyContinue) { throw 'The Stream Deck app did not close; nothing was changed.' }
             Start-Sleep -Seconds 2
