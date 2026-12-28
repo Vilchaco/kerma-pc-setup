@@ -18,6 +18,8 @@
 #  Scanner      $true = la mesa usa el scanner de cartas (se configura su arranque)
 #  IP           IP fija de respaldo. La buena vive en el repositorio de David
 #               (ver ajustes.psd1, RustDesk.PeersUrl) y gana sobre esta.
+#  Atem         (opcional) IP del ATEM de la mesa, solo informativa: el setup la ensena,
+#               pero en el aparato se pone con ATEM Setup por USB
 #  DavidName    nombre del PC en la lista de David, si no coincide con Key
 #  WallpaperText (opcional) nombre de la tarjeta del fondo; | = dos lineas.
 #  Without      (opcional) programas, apps de arranque o iconos del perfil que
@@ -31,6 +33,13 @@
         @{ Key = 'BJ02';    Group = 'Table PCs';      Label = 'Blackjack 02';           Profile = 'Table';      Hostname = 'KG-TBL-BJ-02';    Username = 'kg-tbl-bj-02';    FullName = 'Blackjack Table 02';     Game = 'blackjack';           Scanner = $true;  IP = '192.168.0.152' }
         @{ Key = 'BJ03';    Group = 'Table PCs';      Label = 'Blackjack 03';           Profile = 'Table';      Hostname = 'KG-TBL-BJ-03';    Username = 'kg-tbl-bj-03';    FullName = 'Blackjack Table 03';     Game = 'blackjack';           Scanner = $true;  IP = '192.168.0.153' }
         @{ Key = 'BJ04';    Group = 'Table PCs';      Label = 'Blackjack 04';           Profile = 'Table';      Hostname = 'KG-TBL-BJ-04';    Username = 'kg-tbl-bj-04';    FullName = 'Blackjack Table 04';     Game = 'blackjack';           Scanner = $true;  IP = '192.168.0.154' }
+        # BJ05 a BJ10: IPs de PC y ATEM aprobadas por Fran (28-dic). Mismo final: PC .157 = ATEM .57
+        @{ Key = 'BJ05';    Group = 'Table PCs';      Label = 'Blackjack 05';           Profile = 'Table';      Hostname = 'KG-TBL-BJ-05';    Username = 'kg-tbl-bj-05';    FullName = 'Blackjack Table 05';     Game = 'blackjack';           Scanner = $true;  IP = '192.168.0.157'; Atem = '192.168.0.57' }
+        @{ Key = 'BJ06';    Group = 'Table PCs';      Label = 'Blackjack 06';           Profile = 'Table';      Hostname = 'KG-TBL-BJ-06';    Username = 'kg-tbl-bj-06';    FullName = 'Blackjack Table 06';     Game = 'blackjack';           Scanner = $true;  IP = '192.168.0.158'; Atem = '192.168.0.58' }
+        @{ Key = 'BJ07';    Group = 'Table PCs';      Label = 'Blackjack 07';           Profile = 'Table';      Hostname = 'KG-TBL-BJ-07';    Username = 'kg-tbl-bj-07';    FullName = 'Blackjack Table 07';     Game = 'blackjack';           Scanner = $true;  IP = '192.168.0.159'; Atem = '192.168.0.59' }
+        @{ Key = 'BJ08';    Group = 'Table PCs';      Label = 'Blackjack 08';           Profile = 'Table';      Hostname = 'KG-TBL-BJ-08';    Username = 'kg-tbl-bj-08';    FullName = 'Blackjack Table 08';     Game = 'blackjack';           Scanner = $true;  IP = '192.168.0.160'; Atem = '192.168.0.60' }
+        @{ Key = 'BJ09';    Group = 'Table PCs';      Label = 'Blackjack 09';           Profile = 'Table';      Hostname = 'KG-TBL-BJ-09';    Username = 'kg-tbl-bj-09';    FullName = 'Blackjack Table 09';     Game = 'blackjack';           Scanner = $true;  IP = '192.168.0.161'; Atem = '192.168.0.61' }
+        @{ Key = 'BJ10';    Group = 'Table PCs';      Label = 'Blackjack 10';           Profile = 'Table';      Hostname = 'KG-TBL-BJ-10';    Username = 'kg-tbl-bj-10';    FullName = 'Blackjack Table 10';     Game = 'blackjack';           Scanner = $true;  IP = '192.168.0.162'; Atem = '192.168.0.62' }
         # antes Blackjack Unlimited 01 (BJUNL01, KG-TBL-BJUNL-01): pasa a Baccarat (Fran, 2-nov)
         @{ Key = 'BAC01';   Group = 'Table PCs';      Label = 'Baccarat 01';            Profile = 'Table';      Hostname = 'KG-TBL-BAC-01';   Username = 'kg-tbl-bac-01';   FullName = 'Baccarat Table 01';      Game = 'baccarat';            Scanner = $true;  IP = '192.168.0.155'; DavidName = 'BJ UNL 01' }
         # Sandbox del training room: todas las mesas en un PC para practicar, por Wi-Fi (Fran, 11-nov).

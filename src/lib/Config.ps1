@@ -54,6 +54,7 @@ function Import-KermaConfig {
             DavidName = $row.DavidName; WallpaperText = $row.WallpaperText; Without = $without
             # Games: varios juegos en un PC (Sandbox); si no, el de Game
             Games = @(if ($row.Games) { $row.Games } elseif ($row.Game) { $row.Game }); Adapter = [string]$row.Adapter
+            Atem = [string]$row.Atem   # solo informativa
             RustDesk = ($prof -and $prof.RustDesk -ne 'None')
         }
     }
@@ -182,6 +183,11 @@ function Test-KermaConfig {
             if (-not (Test-IPv4 $pc.Net.IP)) { $errors.Add("PC $($pc.Key): IP '$($pc.Net.IP)' no valida") }
             elseif ($seen.ContainsKey("IP|$($pc.Net.IP)")) { $errors.Add("PC $($pc.Key): IP $($pc.Net.IP) repetida") }
             else { $seen["IP|$($pc.Net.IP)"] = $true }
+        }
+        if ($pc.Atem) {
+            if (-not (Test-IPv4 $pc.Atem)) { $errors.Add("PC $($pc.Key): Atem '$($pc.Atem)' no valida") }
+            elseif ($seen.ContainsKey("IP|$($pc.Atem)")) { $errors.Add("PC $($pc.Key): Atem $($pc.Atem) repetida") }
+            else { $seen["IP|$($pc.Atem)"] = $true }
         }
     }
 

@@ -7,7 +7,7 @@ Renómbralo con la clave de la mesa de la tabla de PCs del script:
 | Archivo | Mesa |
 |---|---|
 | `RL01.json` | Roulette 01 |
-| `BJ01.json` a `BJ04.json` | Blackjack 01 a 04 |
+| `BJ01.json` a `BJ10.json` | Blackjack 01 a 10 |
 | `BAC01.json` | Baccarat 01 |
 | `SBX01.json` | Sandbox 01 (training room) |
 | `CR01.json` | Craps 01 |

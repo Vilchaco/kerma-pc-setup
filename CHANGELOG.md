@@ -2,6 +2,15 @@
 
 Todas las versiones de Kerma PC Setup, de la más reciente a la más antigua. El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y la numeración sigue el [versionado semántico](https://semver.org/lang/es/).
 
+## [5.25.0] - 2026-12-28 - Mesas nuevas: Blackjack 05 a 10
+
+### Añadido
+- **Seis mesas en la lista de PCs:** Blackjack 05, 06, 07, 08, 09 y 10, con el perfil de Blackjack, scanner de cartas y la IP fija por cable. Los PCs van de `192.168.0.157` a `192.168.0.162`.
+- **IP del ATEM de cada mesa nueva**, de `192.168.0.57` a `192.168.0.62`. El setup la enseña al elegir la mesa, pero no la cambia: en el aparato se pone con ATEM Setup, por USB.
+
+### Cambiado
+- Los números del menú de mesas se mueven: Baccarat, Sandbox y Craps van ahora detrás de las Blackjack nuevas.
+
 ## [5.24.2] - 2026-12-08 - Micro de OBS en el panel, Card Scanner que espera y winget
 
 ### Arreglado

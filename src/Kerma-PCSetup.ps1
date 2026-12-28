@@ -49,7 +49,7 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-$ScriptVersion = '5.24.2'
+$ScriptVersion = '5.25.0'
 $Root = $PSScriptRoot           # las secciones cargadas con dot-source tienen otro $PSScriptRoot
 $State = @{ UserRenamed = $false; HostRenamed = $false; RenameWanted = $false; NeedsRestart = $false; Changes = @() }
 $Secrets = @{ RustDesk = $RustDeskPassword; PanelPin = $PanelPin; RemoteKey = $RemoteKey }
@@ -182,6 +182,7 @@ try {
     Write-Host ((L '  PC       : {0}  [{1}]' '  PC       : {0}  [{1}]') -f $selected.Label, (Get-ProfileName $Prof)) -ForegroundColor Cyan
     Write-Host ((L '  Mode     : {0}' '  Modo     : {0}') -f $modeText) -ForegroundColor Cyan
     Write-Host ((L '  IP       : {0}' '  IP       : {0}') -f $(if ($selected.Net.IP) { $selected.Net.IP } else { L '(none - network left as it is)' '(ninguna: la red se queda como está)' })) -ForegroundColor Cyan
+    if ($selected.Atem) { Write-Host ((L '  ATEM     : {0}  (set it on the device with ATEM Setup, by USB)' '  ATEM     : {0}  (se pone en el aparato con ATEM Setup, por USB)') -f $selected.Atem) -ForegroundColor Cyan }
 
     $installScarlett = $true
 
