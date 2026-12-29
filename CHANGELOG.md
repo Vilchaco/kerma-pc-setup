@@ -7,10 +7,11 @@ Todas las versiones de Kerma PC Setup, de la más reciente a la más antigua. El
 ### Añadido
 - **Todos los parches de Windows, de seguridad y de calidad**, cada vez que se pasa el setup: en un PC nuevo y al repasar uno ya montado. Sin intervenir.
 - Nunca instala drivers, vistas previas ni una versión nueva de Windows. Después, Windows Update se queda como estaba: en las mesas, solo manual.
+- **Encuentra también los parches cuando Windows ofrece una versión nueva.** Si está disponible la 26H2, Windows la ofrece en lugar de los parches de la 25H2 (pasó en BJ06, BJ07 y BJ08). El setup fija la versión actual mientras los busca e instala, y lo deshace al acabar.
 - Si tardan demasiado, el setup sigue y avisa. Lo instalado y lo que falle salen en el registro y en el resumen.
 
 ### Arreglado
-- **Drivers de Dell que se quedaban a medias.** La herramienta de Dell se pausaba al notar que alguien usaba el PC, dejaba drivers sin instalar y el setup los daba por buenos (BJ07 y BJ08, con la 5.26.0). Ahora no se pausa, el setup repite hasta que estén todos y, si falta alguno, lo dice y lo reintenta en la siguiente pasada.
+- **Drivers de Dell que se quedaban a medias.** La herramienta de Dell se pausaba al notar que alguien usaba el PC, dejaba drivers sin instalar y el setup los daba por buenos (BJ06, BJ07 y BJ08, con la 5.26.0). Ahora no se pausa, el setup repite hasta que estén todos y, si falta alguno, lo dice y lo reintenta en la siguiente pasada.
 
 ### Cambiado
 - El setup tarda más, sobre todo en un PC nuevo, y casi siempre pedirá reiniciar al final.
