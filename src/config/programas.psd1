@@ -168,9 +168,9 @@
 
     # -----------------------------------------------------------------
     #  PCs Dell (sections\18-Dell.ps1): se quita todo programa de Dell menos
-    #  DellKeep. Trusted Device comprueba que no se manipule la BIOS;
-    #  Watchdog Timer es un driver.
+    #  DellKeep (Watchdog Timer es un driver). Trusted Device, que avisa si
+    #  alguien manipula la BIOS, tambien se quita (Fran, 28-dic-2026).
     # -----------------------------------------------------------------
-    DellKeep      = @('Dell Trusted Device*', 'Dell Watchdog Timer*')
+    DellKeep      = @('Dell Watchdog Timer*')
     DellStoreApps = @('Dell.*', 'DellInc.*', 'DellOptimizer')
 }

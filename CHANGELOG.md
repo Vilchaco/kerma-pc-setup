@@ -6,7 +6,7 @@ Todas las versiones de Kerma PC Setup, de la más reciente a la más antigua. El
 
 ### Añadido
 - **Drivers de Dell al día en el primer montaje.** El setup instala Dell Command Update, pone solo los drivers (nunca la BIOS) y lo quita al terminar. No hay que intervenir. En un PC que ya estaba montado no se tocan los drivers, salvo que se pida en modo Manual.
-- **Fuera el software de Dell:** SupportAssist, Optimizer, Command Update, Core Services y lo que haya en cada PC, sin lista fija. En BJ05 eran 17 procesos y 1,3 GB de RAM. Se quedan Dell Trusted Device, que comprueba la BIOS, y Watchdog Timer, que es un driver.
+- **Fuera el software de Dell:** SupportAssist, Optimizer, Command Update, Core Services, Trusted Device (el aviso de si alguien manipula la BIOS) y lo que haya en cada PC, sin lista fija. En BJ05 eran 17 procesos y 1,3 GB de RAM. Se queda Watchdog Timer, que es un driver.
 - **Windows ya no baja por su cuenta las apps del fabricante** en los PCs Dell.
 - **Aviso si algún dispositivo se queda sin driver o con error**, en el registro y en el resumen final.
 
