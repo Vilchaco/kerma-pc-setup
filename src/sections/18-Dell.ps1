@@ -59,17 +59,32 @@ function Update-DellDrivers {
     New-Item -ItemType Directory -Path (Split-Path -Path $log) -Force | Out-Null
     Remove-FileQuiet $log
     Write-Host (L '  Looking for drivers and installing them (up to 40 min; the screen may flicker and the network may drop for a moment)...' '  Buscando e instalando drivers (hasta 40 min; la pantalla puede parpadear y la red cortarse un momento)...')
-    # solo drivers: la BIOS y el firmware, a mano y en mantenimiento
-    $dcuArgs = "/applyUpdates -updateType=driver -reboot=disable `"-outputLog=$log`""
-    for ($try = 1; $try -le 4; $try++) {
-        $code = Invoke-DellProcess $cli $dcuArgs 40
-        # 3000-3005: su servicio esta arrancando, ocupado o actualizandose a si mismo
-        if ($null -eq $code -or $code -lt 3000 -or $code -gt 3005 -or $try -eq 4) { break }
-        Start-Sleep -Seconds 30
-    }
-    if (Test-Path -LiteralPath $log) {
-        Get-Content -LiteralPath $log -ErrorAction SilentlyContinue | Where-Object { $_ -notmatch 'State monitoring' } | Select-Object -Last 25 |
-            ForEach-Object { Write-Host ('    ' + ($_ -replace '^\[[^\]]*\]\s*:\s*', '')) -ForegroundColor DarkGray }
+    # solo drivers: la BIOS y el firmware, a mano y en mantenimiento.
+    # -forceUpdate: sin el, Command Update se pausa al notar que alguien usa el PC y deja
+    # drivers a medias devolviendo 0 o 1 (BJ07 y BJ08, 29-dic-2026: 5 y hasta 13 sin poner)
+    $dcuArgs = "/applyUpdates -updateType=driver -reboot=disable -forceUpdate=enable `"-outputLog=$log`""
+    $pending = @()
+    for ($round = 1; $round -le 4; $round++) {
+        Remove-FileQuiet $log
+        for ($try = 1; $try -le 4; $try++) {
+            $code = Invoke-DellProcess $cli $dcuArgs 40
+            # 3000-3005: su servicio esta arrancando, ocupado o actualizandose a si mismo
+            if ($null -eq $code -or $code -lt 3000 -or $code -gt 3005 -or $try -eq 4) { break }
+            Start-Sleep -Seconds 30
+        }
+        $lines = @(if (Test-Path -LiteralPath $log) { Get-Content -LiteralPath $log -ErrorAction SilentlyContinue | ForEach-Object { [string]$_ -replace '^\[[^\]]*\]\s*:\s*', '' } })
+        foreach ($l in @($lines | Where-Object { $_ -match '^Installing updates|successfully installed|interrupted|requires a reboot|^\[\d+\] |No updates available|return code|(?i)\b(error|fail)' })) { Write-Host "    $l" -ForegroundColor DarkGray }
+        # los que Command Update dice que ha dejado a medias: la lista va detras de ese aviso
+        $before = $pending
+        $pending = @(); $inList = $false
+        foreach ($l in $lines) {
+            if ($l -match 'updates were interrupted') { $inList = $true }
+            elseif ($inList -and $l -match '^\[\d+\] (.+)$') { $pending += $Matches[1] }
+        }
+        if ($code -eq 5 -and $before.Count) { $pending = $before }
+        if ($code -eq 1) { $State.NeedsRestart = $true }
+        if ($null -eq $code -or @(0, 1) -notcontains $code -or -not $pending.Count) { break }
+        Write-Host ((L '  {0} drivers were left halfway: trying again...' '  Han quedado {0} drivers a medias: se repite...') -f $pending.Count)
     }
     # si cambio el driver de red, se espera a que vuelva
     for ($i = 0; $i -lt 12 -and -not (Test-Internet); $i++) { Start-Sleep -Seconds 10 }
@@ -78,6 +93,12 @@ function Update-DellDrivers {
         Write-Warn (L 'Dell Command Update is still working after 40 min: left running, Dell software NOT removed. Run the script again later.' 'Dell Command Update sigue trabajando tras 40 min: se deja terminar y NO se quita el software de Dell. Vuelve a pasar el script más tarde.')
         Add-Change (L 'Dell drivers: not finished, run the script again' 'Drivers de Dell: sin terminar, vuelve a pasar el script')
         return $false
+    }
+    if ($pending.Count -and @(0, 1, 5) -contains $code) {
+        Write-Warn ((L '{0} drivers are still missing. Restart and run the script again: {1}' 'Faltan {0} drivers. Reinicia y vuelve a pasar el script: {1}') -f $pending.Count, ($pending -join '; '))
+        Add-Change ((L 'Dell drivers: {0} missing, restart and run the script again' 'Drivers de Dell: faltan {0}, reinicia y vuelve a pasar el script') -f $pending.Count)
+        $State.NeedsRestart = $true
+        return $true
     }
     switch ($code) {
         500 { Write-Ok (L 'Drivers: already up to date.' 'Drivers: ya estaban al día.') }
