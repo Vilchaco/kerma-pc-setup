@@ -18,18 +18,20 @@ function Invoke-WindowsUpdateWorker([int]$minutes) {
     $p = Start-Process -FilePath 'powershell.exe' -WindowStyle Hidden -PassThru -ArgumentList "-NoProfile -ExecutionPolicy Bypass -File `"$worker`" -Log `"$log`""
     $null = $p.Handle
     $clock = [Diagnostics.Stopwatch]::StartNew()
-    $seen = 0; $done = $null
+    $seen = 0; $done = $null; $newVersion = $false
     while ($true) {
         $ended = $p.HasExited
         $lines = @(if (Test-Path -LiteralPath $log) { Get-Content -LiteralPath $log -Encoding UTF8 -ErrorAction SilentlyContinue })
         for (; $seen -lt $lines.Count; $seen++) {
             $l = [string]$lines[$seen]
             if     ($l -match '^FOUND (\d+)')     { Write-Host ((L '  Updates to install: {0}' '  Actualizaciones por instalar: {0}') -f $Matches[1]) }
+            elseif ($l -match '^VERSION (.*)')    { Write-Host ((L '  This PC: Windows {0}' '  Este PC: Windows {0}') -f $Matches[1]) }
+            elseif ($l -match '^NEWVERSION (.*)') { $newVersion = $true; Write-Note ((L '  On offer, not installed: {0}' '  Se ofrece, no se instala: {0}') -f $Matches[1]) }
             elseif ($l -match '^START (\S+) (.*)') { Write-Host ('  [{0}] {1}  ({2:hh\:mm\:ss})' -f $Matches[1], $Matches[2], $clock.Elapsed) }
             elseif ($l -match '^FAIL (.*)')       { Write-Warn ((L 'Not installed: {0}' 'No se instaló: {0}') -f $Matches[1]) }
             elseif ($l -match '^ERROR (.*)')      { Write-Warn ((L 'Windows Update: {0}' 'Windows Update: {0}') -f $Matches[1]) }
             elseif ($l -match '^DONE (\d+) (\d+) (True|False)( REBOOTFIRST)?') {
-                $done = @{ Ok = [int]$Matches[1]; Fail = [int]$Matches[2]; Reboot = ($Matches[3] -eq 'True'); RebootFirst = [bool]$Matches[4] }
+                $done = @{ Ok = [int]$Matches[1]; Fail = [int]$Matches[2]; Reboot = ($Matches[3] -eq 'True'); RebootFirst = [bool]$Matches[4]; NewVersion = $newVersion }
             }
         }
         if ($ended) { break }
@@ -76,6 +78,10 @@ function Invoke-WindowsPatches($pc) {
     if ($r.Ok) { Write-Ok ((L '{0} updates installed.' '{0} actualizaciones instaladas.') -f $r.Ok); Add-Change ((L 'Windows updates installed: {0}' 'Actualizaciones de Windows instaladas: {0}') -f $r.Ok) }
     if ($r.Broken) { Add-Change (L 'Windows updates: could not be checked' 'Actualizaciones de Windows: no se pudieron comprobar') }
     elseif ($r.Fail) { Add-Change ((L 'Windows updates that failed: {0}' 'Actualizaciones de Windows con fallo: {0}') -f $r.Fail) }
+    elseif (-not $r.Ok -and $r.NewVersion) {
+        Write-Warn (L 'Windows only offers a new version: this one may be missing patches. Check it in Settings > Windows Update.' 'Windows solo ofrece una versión nueva: a esta pueden faltarle parches. Míralo en Configuración > Windows Update.')
+        Add-Change (L 'CHECK Windows Update: only a new version is offered' 'REVISAR Windows Update: solo se ofrece una versión nueva')
+    }
     elseif (-not $r.Ok) { Write-Ok (L 'Windows is up to date.' 'Windows está al día.') }
     if ($r.Reboot) { Write-Note (L '  They finish installing after the restart. More may show up then: run the script again to get them.' '  Terminan de instalarse al reiniciar. Puede que entonces salgan más: vuelve a pasar el script para ponerlas.') }
 }

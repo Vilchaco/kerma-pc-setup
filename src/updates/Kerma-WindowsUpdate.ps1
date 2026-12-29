@@ -7,6 +7,7 @@
 #  optional updates.
 #
 #  Log lines:  FOUND n | START i/n title | OK title | FAIL code title |
+#              VERSION v build | NEWVERSION title (offered, not installed) |
 #              ERROR text | DONE ok fail reboot pending
 # =====================================================================
 param([Parameter(Mandatory = $true)][string]$Log, [switch]$ListOnly)
@@ -24,8 +25,31 @@ function Test-Wanted($u) {
     return ($ids -notcontains $Upgrades)
 }
 
+# When a new Windows version is on offer, Windows Update offers it INSTEAD of the
+# monthly patch of the installed one (BJ07, 29-dic-2026: 26H2 offered, a year of
+# 25H2 patches missing and "nothing to install"). The official policy "target
+# feature update version" pins the current version; only while we are working.
+$PolKey = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate'
+$PolNames = 'ProductVersion', 'TargetReleaseVersion', 'TargetReleaseVersionInfo'
+$cv = Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion'
+$build = [int]$cv.CurrentBuild
+$pinned = $false
+function Set-Pin {
+    if ($build -lt 22000 -or $cv.InstallationType -ne 'Client' -or -not $cv.DisplayVersion) { return }
+    if (-not (Test-Path -LiteralPath $PolKey)) { New-Item -Path $PolKey -Force | Out-Null }
+    $now = Get-ItemProperty -LiteralPath $PolKey
+    if ($now.TargetReleaseVersion -eq 1) { return }     # somebody pinned it on purpose: respect it
+    Set-ItemProperty -LiteralPath $PolKey -Name ProductVersion -Value 'Windows 11' -Type String
+    Set-ItemProperty -LiteralPath $PolKey -Name TargetReleaseVersionInfo -Value ([string]$cv.DisplayVersion) -Type String
+    Set-ItemProperty -LiteralPath $PolKey -Name TargetReleaseVersion -Value 1 -Type DWord
+    $script:pinned = $true
+}
+function Clear-Pin { if ($script:pinned) { foreach ($n in $PolNames) { Remove-ItemProperty -LiteralPath $PolKey -Name $n -ErrorAction SilentlyContinue }; $script:pinned = $false } }
+
 $ok = 0; $fail = 0; $reboot = $false; $tried = @{}
 try {
+    Out-Log "VERSION $($cv.DisplayVersion) $($cv.CurrentBuild).$($cv.UBR)"
+    Set-Pin
     $session = New-Object -ComObject Microsoft.Update.Session
     $session.ClientApplicationID = 'Kerma PC Setup'
     $installer = $session.CreateUpdateInstaller()
@@ -35,6 +59,7 @@ try {
     # a second round: some updates only show up once the first ones are in
     for ($round = 1; $round -le 2; $round++) {
         $found = $session.CreateUpdateSearcher().Search('IsInstalled=0 and IsHidden=0')
+        foreach ($u in @($found.Updates | Where-Object { @($_.Categories | ForEach-Object { ([string]$_.CategoryID).ToLowerInvariant() }) -contains $Upgrades })) { Out-Log "NEWVERSION $($u.Title)" }
         $list = @($found.Updates | Where-Object { (Test-Wanted $_) -and -not $tried.ContainsKey([string]$_.Identity.UpdateID) })
         if ($round -eq 1 -or $list.Count) { Out-Log "FOUND $($list.Count)" }
         if ($ListOnly) { foreach ($u in $list) { Out-Log "LIST $($u.Title)" }; break }
@@ -67,4 +92,4 @@ try {
 } catch {
     Out-Log "ERROR $(($_.Exception.Message -replace '\s+', ' ').Trim())"
     exit 1
-}
+} finally { Clear-Pin }
