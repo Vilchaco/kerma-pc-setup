@@ -2,6 +2,17 @@
 
 Todas las versiones de Kerma PC Setup, de la más reciente a la más antigua. El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y la numeración sigue el [versionado semántico](https://semver.org/lang/es/).
 
+## [5.27.0] - 2026-12-29 - El setup instala las actualizaciones de Windows
+
+### Añadido
+- **PC nuevo: todos los parches de Windows**, de seguridad y de calidad, sin intervenir.
+- **PC ya montado: solo los críticos, los de seguridad y los de Defender**, cada vez que se repasa el setup.
+- Nunca instala drivers, vistas previas ni una versión nueva de Windows. Después, Windows Update se queda como estaba: en las mesas, solo manual.
+- Si tardan demasiado, el setup sigue y avisa. Lo instalado y lo que falle salen en el registro y en el resumen.
+
+### Cambiado
+- El setup tarda más, sobre todo en un PC nuevo, y casi siempre pedirá reiniciar al final.
+
 ## [5.26.0] - 2026-12-28 - PCs Dell: drivers al día y fuera su software
 
 ### Añadido

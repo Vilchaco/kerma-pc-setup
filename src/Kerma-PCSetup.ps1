@@ -21,7 +21,7 @@
        drivers y software de Dell (solo en PCs Dell)
     3. Programas: instalar / actualizar
     4. Configuracion: RustDesk, audio, programas, arranque, fondo
-    5. Vigilancia: panel de estado
+    5. Vigilancia: panel de estado. Actualizaciones de Windows
     6. Comprobacion final, resumen y reinicio
 
   Configuracion (sin tocar codigo): config\inventario.psd1 (PCs),
@@ -50,9 +50,9 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-$ScriptVersion = '5.26.0'
+$ScriptVersion = '5.27.0'
 $Root = $PSScriptRoot           # las secciones cargadas con dot-source tienen otro $PSScriptRoot
-$State = @{ UserRenamed = $false; HostRenamed = $false; RenameWanted = $false; NeedsRestart = $false; Changes = @() }
+$State = @{ UserRenamed = $false; HostRenamed = $false; RenameWanted = $false; NeedsRestart = $false; UpdatesRunning = $false; Changes = @() }
 $Secrets = @{ RustDesk = $RustDeskPassword; PanelPin = $PanelPin; RemoteKey = $RemoteKey }
 $Secrets.ScarlettInvitation = $env:KERMA_MCR_SCARLETT_INVITATION
 $Auto = [bool]$Unattended -or $Mode -eq 'Auto'
@@ -219,6 +219,8 @@ try {
     }
 
     # ------------------------------------------- fases
+    # antes de registrarlo en el panel (fase 5): PC nuevo o ya montado
+    $script:FirstSetup = -not (Test-PanelRegistered)
     Write-Phase (L 'PHASE 1 - BASE SYSTEM' 'FASE 1 - SISTEMA BASE')
     foreach ($s in @('Invoke-TimeSetup', 'Invoke-Rename', 'Invoke-NetworkSetup', 'Invoke-IpTrackerFirewall', 'Invoke-WindowsUpdateSetup')) { Invoke-Step $s $selected }
     Write-Phase (L 'PHASE 2 - CLEAN-UP AND SETTINGS' 'FASE 2 - LIMPIEZA Y AJUSTES')
@@ -236,8 +238,9 @@ try {
         }
     }
     foreach ($s in @('Invoke-ProgramSettings', 'Invoke-KermaRemote', 'Invoke-SatelliteSetup', 'Invoke-AppAutostart', 'Invoke-TaskbarPins', 'Invoke-Wallpaper')) { Invoke-Step $s $selected }
-    Write-Phase (L 'PHASE 5 - MONITORING' 'FASE 5 - VIGILANCIA')
-    Invoke-Step 'Invoke-StatusPanel' $selected
+    Write-Phase (L 'PHASE 5 - MONITORING AND WINDOWS UPDATES' 'FASE 5 - VIGILANCIA Y ACTUALIZACIONES DE WINDOWS')
+    # las actualizaciones, despues de los drivers de Dell y los programas: dejan un reinicio pendiente
+    foreach ($s in @('Invoke-StatusPanel', 'Invoke-WindowsPatches')) { Invoke-Step $s $selected }
     Write-Phase (L 'PHASE 6 - CHECK AND SUMMARY' 'FASE 6 - COMPROBACIÓN Y RESUMEN')
     Invoke-Step 'Invoke-Verification' $selected
     # nombres e inicio de sesion, lo ultimo: renombrar la cuenta en uso deja a Windows sin reconocerla hasta reiniciar

@@ -25,7 +25,8 @@ function Invoke-Finish {
     Write-Host ''
     Write-Host ((L '  Log: {0}' '  Registro: {0}') -f $script:LogFile)
     Write-Host ''
-    if ($State.NeedsRestart) { Write-Note (L 'A RESTART is needed for the name / login changes to apply.' 'Hace falta REINICIAR para que se apliquen el nombre y el inicio de sesión.') }
+    if ($State.NeedsRestart) { Write-Note (L 'A RESTART is needed to finish applying the changes.' 'Hace falta REINICIAR para terminar de aplicar los cambios.') }
+    if ($State.UpdatesRunning) { Write-Note (L 'Windows is STILL INSTALLING updates: wait a while before restarting.' 'Windows SIGUE INSTALANDO actualizaciones: espera un rato antes de reiniciar.') }
 
     if ($Unattended) {
         if ($Restart) { Write-Host (L '  Restarting in 10 seconds.' '  Reiniciando en 10 segundos.'); shutdown.exe /r /t 10 }
