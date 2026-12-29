@@ -3,33 +3,25 @@
 #  sections\19-ActualizarWindows.ps1 in its own process, so a stuck update
 #  can not freeze the setup. ASCII only.
 #
-#  -Scope All       every quality update (first setup of a PC)
-#  -Scope Critical  security, critical and Defender ones (PC already in use)
-#  Never: drivers, feature upgrades (a new Windows version), previews and
+#  Every quality and security update. Never: drivers, feature upgrades (a new Windows version), previews and
 #  optional updates.
 #
 #  Log lines:  FOUND n | START i/n title | OK title | FAIL code title |
 #              ERROR text | DONE ok fail reboot pending
 # =====================================================================
-param([ValidateSet('All', 'Critical')][string]$Scope = 'Critical', [Parameter(Mandatory = $true)][string]$Log, [switch]$ListOnly)
+param([Parameter(Mandatory = $true)][string]$Log, [switch]$ListOnly)
 $ErrorActionPreference = 'Stop'
 
 function Out-Log([string]$t) { [IO.File]::AppendAllText($Log, $t + "`r`n", (New-Object Text.UTF8Encoding($false))) }
 
 $Upgrades = '3689bdc8-b205-4af4-8d4a-a63924c5e9d5'
-$Urgent   = @('0fa1201d-4330-4fa8-8ae9-b877473b6441',   # Security Updates
-              'e6cf1350-c01b-414d-a61f-263d14d133b4',   # Critical Updates
-              'e0789628-ce08-4437-be74-2495b842f43b')   # Definition Updates (Defender)
 
 function Test-Wanted($u) {
     if ($u.Type -ne 1 -or $u.BrowseOnly -or $u.IsHidden) { return $false }       # 1 = software, 2 = driver
     if ($u.InstallationBehavior.CanRequestUserInput) { return $false }
     if ($u.Title -match '(?i)\bpreview\b|feature update|vista previa|actualizaci.n de caracter.sticas') { return $false }
     $ids = @($u.Categories | ForEach-Object { ([string]$_.CategoryID).ToLowerInvariant() })
-    if ($ids -contains $Upgrades) { return $false }
-    if ($Scope -eq 'All') { return $true }
-    if (@('Critical', 'Important') -contains [string]$u.MsrcSeverity) { return $true }
-    return [bool]@($ids | Where-Object { $Urgent -contains $_ }).Count
+    return ($ids -notcontains $Upgrades)
 }
 
 $ok = 0; $fail = 0; $reboot = $false; $tried = @{}

@@ -5,8 +5,7 @@ Todas las versiones de Kerma PC Setup, de la más reciente a la más antigua. El
 ## [5.27.0] - 2026-12-29 - El setup instala las actualizaciones de Windows
 
 ### Añadido
-- **PC nuevo: todos los parches de Windows**, de seguridad y de calidad, sin intervenir.
-- **PC ya montado: solo los críticos, los de seguridad y los de Defender**, cada vez que se repasa el setup.
+- **Todos los parches de Windows, de seguridad y de calidad**, cada vez que se pasa el setup: en un PC nuevo y al repasar uno ya montado. Sin intervenir.
 - Nunca instala drivers, vistas previas ni una versión nueva de Windows. Después, Windows Update se queda como estaba: en las mesas, solo manual.
 - Si tardan demasiado, el setup sigue y avisa. Lo instalado y lo que falle salen en el registro y en el resumen.
 

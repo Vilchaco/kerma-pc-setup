@@ -137,7 +137,7 @@ Lleva la carpeta extraída en el USB de mesa en mesa. Las rutas de las apps que 
 | Renombrar | Cambia el nombre del equipo, el usuario y el nombre completo al estándar. Es opcional. |
 | Login | Quita la contraseña para que arranque directo al escritorio tras un apagón, o guarda la contraseña para el auto-login. |
 | Windows Update | Solo manual, desactivado del todo, o restaurar las actualizaciones automáticas. |
-| Actualizaciones de Windows | En un PC nuevo instala todos los parches; al repasar uno ya montado, solo los críticos y de seguridad. Nunca drivers ni una versión nueva de Windows. |
+| Actualizaciones de Windows | Cada vez que se pasa el setup instala todos los parches de seguridad y calidad. Nunca drivers ni una versión nueva de Windows. |
 | Red | Muestra los adaptadores y pone una IP fija o vuelve a DHCP. Solo hay que teclear la IP. |
 | Ajustes del PC | Pantalla siempre encendida, sin suspensión, USB sin ahorro de energía, sin notificaciones ni salvapantallas. Barra de tareas sin búsqueda, Vista de tareas, Widgets ni Reanudar. Red con encendido remoto y sin ahorro de energía. |
 | Quitar apps preinstaladas | Quita Solitario, Xbox, Teams, apps de Bing, Candy Crush y similares, Microsoft 365 de prueba y OneDrive, en todos los tipos de PC. |

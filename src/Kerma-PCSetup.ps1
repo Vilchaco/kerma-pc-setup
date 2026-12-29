@@ -219,8 +219,6 @@ try {
     }
 
     # ------------------------------------------- fases
-    # antes de registrarlo en el panel (fase 5): PC nuevo o ya montado
-    $script:FirstSetup = -not (Test-PanelRegistered)
     Write-Phase (L 'PHASE 1 - BASE SYSTEM' 'FASE 1 - SISTEMA BASE')
     foreach ($s in @('Invoke-TimeSetup', 'Invoke-Rename', 'Invoke-NetworkSetup', 'Invoke-IpTrackerFirewall', 'Invoke-WindowsUpdateSetup')) { Invoke-Step $s $selected }
     Write-Phase (L 'PHASE 2 - CLEAN-UP AND SETTINGS' 'FASE 2 - LIMPIEZA Y AJUSTES')
