@@ -118,7 +118,7 @@ El script trabaja por fases y termina con una comprobación del estado real del 
 |---|---|
 | 0. Comprobaciones | Permisos, internet y lista de IPs de David |
 | 1. Sistema base | Hora, nombres, inicio de sesión, red, Windows Update |
-| 2. Limpieza y ajustes | Ajustes del PC, apps preinstaladas |
+| 2. Limpieza y ajustes | Ajustes del PC, apps preinstaladas, drivers y software de Dell (solo en PCs Dell) |
 | 3. Programas | Instalar y actualizar |
 | 4. Configuración | RustDesk, audio, programas, arranque de apps, fondo |
 | 5. Vigilancia | Panel de estado |

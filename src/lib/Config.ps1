@@ -15,6 +15,8 @@ function Import-KermaConfig {
     $script:Pins        = $prog.Pins
     $script:RemoveApps  = @($prog.RemoveApps)
     $script:NeverRemove = @($prog.NeverRemove)
+    $script:DellKeep      = @($prog.DellKeep)
+    $script:DellStoreApps = @($prog.DellStoreApps)
 
     $script:TimeZoneId         = $aj.Time.ZoneId
     $script:TimeZoneFallbackId = $aj.Time.FallbackZoneId

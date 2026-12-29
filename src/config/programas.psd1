@@ -165,4 +165,12 @@
         'Microsoft.XboxIdentityProvider', 'Microsoft.Xbox.TCUI', 'Microsoft.MicrosoftStickyNotes', 'Microsoft.WindowsAlarms',
         'Microsoft.WindowsSoundRecorder', 'Microsoft.WindowsCamera'
     )
+
+    # -----------------------------------------------------------------
+    #  PCs Dell (sections\18-Dell.ps1): se quita todo programa de Dell menos
+    #  DellKeep. Trusted Device comprueba que no se manipule la BIOS;
+    #  Watchdog Timer es un driver.
+    # -----------------------------------------------------------------
+    DellKeep      = @('Dell Trusted Device*', 'Dell Watchdog Timer*')
+    DellStoreApps = @('Dell.*', 'DellInc.*', 'DellOptimizer')
 }

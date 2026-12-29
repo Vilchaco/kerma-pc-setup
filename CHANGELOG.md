@@ -2,6 +2,16 @@
 
 Todas las versiones de Kerma PC Setup, de la más reciente a la más antigua. El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y la numeración sigue el [versionado semántico](https://semver.org/lang/es/).
 
+## [5.26.0] - 2026-12-28 - PCs Dell: drivers al día y fuera su software
+
+### Añadido
+- **Drivers de Dell al día en el primer montaje.** El setup instala Dell Command Update, pone solo los drivers (nunca la BIOS) y lo quita al terminar. No hay que intervenir. En un PC que ya estaba montado no se tocan los drivers, salvo que se pida en modo Manual.
+- **Fuera el software de Dell:** SupportAssist, Optimizer, Command Update, Core Services y lo que haya en cada PC, sin lista fija. En BJ05 eran 17 procesos y 1,3 GB de RAM. Se quedan Dell Trusted Device, que comprueba la BIOS, y Watchdog Timer, que es un driver.
+- **Windows ya no baja por su cuenta las apps del fabricante** en los PCs Dell.
+- **Aviso si algún dispositivo se queda sin driver o con error**, en el registro y en el resumen final.
+
+En los PCs que no son Dell no cambia nada.
+
 ## [5.25.0] - 2026-12-28 - Mesas nuevas: Blackjack 05 a 10
 
 ### Añadido

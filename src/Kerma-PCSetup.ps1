@@ -17,7 +17,8 @@
   Fases:
     0. Comprobaciones previas: permisos, internet, lista de IPs de David
     1. Sistema base: hora, nombres, inicio de sesion, red, Windows Update
-    2. Limpieza y ajustes: ajustes del PC, apps preinstaladas
+    2. Limpieza y ajustes: ajustes del PC, apps preinstaladas,
+       drivers y software de Dell (solo en PCs Dell)
     3. Programas: instalar / actualizar
     4. Configuracion: RustDesk, audio, programas, arranque, fondo
     5. Vigilancia: panel de estado
@@ -49,7 +50,7 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-$ScriptVersion = '5.25.0'
+$ScriptVersion = '5.26.0'
 $Root = $PSScriptRoot           # las secciones cargadas con dot-source tienen otro $PSScriptRoot
 $State = @{ UserRenamed = $false; HostRenamed = $false; RenameWanted = $false; NeedsRestart = $false; Changes = @() }
 $Secrets = @{ RustDesk = $RustDeskPassword; PanelPin = $PanelPin; RemoteKey = $RemoteKey }
@@ -221,7 +222,7 @@ try {
     Write-Phase (L 'PHASE 1 - BASE SYSTEM' 'FASE 1 - SISTEMA BASE')
     foreach ($s in @('Invoke-TimeSetup', 'Invoke-Rename', 'Invoke-NetworkSetup', 'Invoke-IpTrackerFirewall', 'Invoke-WindowsUpdateSetup')) { Invoke-Step $s $selected }
     Write-Phase (L 'PHASE 2 - CLEAN-UP AND SETTINGS' 'FASE 2 - LIMPIEZA Y AJUSTES')
-    foreach ($s in @('Invoke-PcTuning', 'Invoke-RemoveJunk')) { Invoke-Step $s $selected }
+    foreach ($s in @('Invoke-PcTuning', 'Invoke-RemoveJunk', 'Invoke-DellSetup')) { Invoke-Step $s $selected }
     Write-Phase (L 'PHASE 3 - PROGRAMS' 'FASE 3 - PROGRAMAS')
     Invoke-Step 'Invoke-InstallPrograms' $selected
     Write-Phase (L 'PHASE 4 - CONFIGURATION' 'FASE 4 - CONFIGURACIÓN')
